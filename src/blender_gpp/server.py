@@ -12,7 +12,8 @@ from typing import Callable
 from mcp.server.mcpserver import Image, MCPServer
 
 from blender_gpp import scene
-from blender_gpp.scene import BooleanOperation, ModifierKind, PrimitiveKind, SceneError
+from blender_gpp.kinds import BooleanOperation, ModifierKind, PrimitiveKind
+from blender_gpp.scene import SceneError
 
 INSTRUCTIONS = """Build low-poly hard-surface 3D assets in Blender.
 Units are meters, Z is up, angles are degrees. Every part's location is its

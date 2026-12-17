@@ -13,18 +13,11 @@ import io
 import math
 import tempfile
 from pathlib import Path
-from typing import Literal
 
 import bpy
 from mathutils import Matrix, Vector
 
-PrimitiveKind = Literal["cube", "cylinder", "cone", "sphere", "plane", "torus"]
-ModifierKind = Literal["bevel", "decimate", "boolean", "array", "subdivision"]
-BooleanOperation = Literal["union", "difference", "intersect"]
-
-PRIMITIVE_KINDS = ("cube", "cylinder", "cone", "sphere", "plane", "torus")
-MODIFIER_KINDS = ("bevel", "decimate", "boolean", "array", "subdivision")
-BOOLEAN_OPERATIONS = ("union", "difference", "intersect")
+from blender_gpp.kinds import BOOLEAN_OPERATIONS, MODIFIER_KINDS, PRIMITIVE_KINDS
 
 
 class SceneError(Exception):
@@ -245,10 +238,10 @@ def _parse_hex(color: str) -> tuple[float, float, float]:
     if len(value) != 6:
         raise SceneError(f"invalid color {color!r}", "use a hex color like '#c0392b'")
     try:
-        rgb = [int(value[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+        r, g, b = (_srgb_to_linear(int(value[i : i + 2], 16) / 255) for i in (0, 2, 4))
     except ValueError:
         raise SceneError(f"invalid color {color!r}", "use a hex color like '#c0392b'") from None
-    return tuple(_srgb_to_linear(c) for c in rgb)
+    return r, g, b
 
 
 def set_material(name: str, color: str, roughness: float = 0.6) -> dict:

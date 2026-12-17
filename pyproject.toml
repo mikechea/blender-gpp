@@ -8,8 +8,13 @@ authors = [
 requires-python = "==3.13.*"
 dependencies = [
     "bpy>=5.3.1",
+    "langchain>=1.7.0",
+    "langchain-anthropic>=1.9.1",
+    "langchain-core>=1.9.5",
+    "langgraph>=1.3.4",
     "mcp[cli]>=2.3.0",
     "pillow>=13.0.0",
+    "python-dotenv>=1.2.4",
 ]
 
 [project.scripts]
@@ -22,7 +27,15 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
+[tool.pyright]
+include = ["src"]
+typeCheckingMode = "basic"
+pythonVersion = "3.13"
+venvPath = "."
+venv = ".venv"
+
 [dependency-groups]
 dev = [
+    "pyright>=1.1.414",
     "pytest>=9.2.0",
 ]
