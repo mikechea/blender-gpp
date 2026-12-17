@@ -13,7 +13,8 @@ class PlannerFailed(Exception):
 
 async def plan(model: BaseChatModel, prompt: str, attempts: int = 2) -> Spec:
     """Ask for a spec, feeding the rejection reason back on each retry."""
-    structured = model.with_structured_output(Spec, include_raw=True)
+    # Forced tool calling is unsupported on newer Claude models, so ask for native JSON-schema output.
+    structured = model.with_structured_output(Spec, include_raw=True, method="json_schema")
     messages: list[BaseMessage] = [SystemMessage(prompts.PLANNER), HumanMessage(prompt)]
     reason = ""
     for _ in range(attempts):
