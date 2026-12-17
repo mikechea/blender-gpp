@@ -1,6 +1,7 @@
 """A stand-in Blender server whose process dies on the second add_primitive."""
 
 import os
+import sys
 
 from mcp.server.mcpserver import MCPServer
 
@@ -16,6 +17,7 @@ async def reset_scene() -> dict:
 @mcp.tool()
 async def add_primitive(kind: str, name: str, size: list[float]) -> dict:
     if added:
+        print("crashing in add_primitive", file=sys.stderr, flush=True)
         os._exit(1)
     added.append(name)
     return {"name": name, "kind": kind, "size": size}

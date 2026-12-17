@@ -171,6 +171,7 @@ def test_blender_server_failure_mid_run_fails_and_keeps_the_record(tmp_path):
     assert [c["args"]["name"] for c in calls] == ["leg"]
     assert json.loads((folder / "summary.json").read_text())["stop_reason"] == "failed"
     assert not (folder / "asset.glb").exists()
+    assert "add_primitive" in (folder / "server.log").read_text()
 
 
 def test_blender_server_that_never_starts_fails_the_run(tmp_path):

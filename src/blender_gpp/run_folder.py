@@ -40,6 +40,10 @@ class RunFolder:
     def summary(self) -> Path:
         return self.path / "summary.json"
 
+    @property
+    def server_log(self) -> Path:
+        return self.path / "server.log"
+
     def iteration(self, number: int) -> Path:
         path = self.path / f"iteration-{number}"
         path.mkdir(exist_ok=True)

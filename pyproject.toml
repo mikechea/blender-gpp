@@ -18,6 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
+blender-gpp = "blender_gpp.cli:main"
 blender-gpp-server = "blender_gpp.server:main"
 
 [build-system]

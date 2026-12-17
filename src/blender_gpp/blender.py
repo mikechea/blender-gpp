@@ -10,10 +10,12 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator, Iterable
 from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from langchain_core.tools import StructuredTool
 from mcp import Client, StdioServerParameters
+from mcp.client.stdio import stdio_client
 from mcp.server.mcpserver import MCPServer
 
 BlenderConnection = MCPServer | StdioServerParameters
@@ -55,10 +57,15 @@ class Blender:
 
 
 @asynccontextmanager
-async def connect(connection: BlenderConnection) -> AsyncIterator[Blender]:
+async def connect(connection: BlenderConnection, server_log: Path) -> AsyncIterator[Blender]:
+    """Open a client session. A stdio server's stderr goes to server_log."""
     async with AsyncExitStack() as stack:
+        if isinstance(connection, StdioServerParameters):
+            client = Client(stdio_client(connection, errlog=stack.enter_context(server_log.open("w"))))
+        else:
+            client = Client(connection)
         try:
-            client = await stack.enter_async_context(Client(connection))
+            await stack.enter_async_context(client)
         except Exception as exc:
             raise BlenderFailure(f"could not connect to the Blender server: {_describe(exc)}") from exc
         yield Blender(client)

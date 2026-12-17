@@ -56,7 +56,7 @@ async def request_asset(
     folder = RunFolder.create(settings.run_root, prompt)
     state = initial_state(prompt)
     try:
-        async with connect(blender) as session:
+        async with connect(blender, folder.server_log) as session:
             graph = build_graph(models.planner, models.builder, session, folder, settings.max_tool_calls)
             state = BuildState(**await graph.ainvoke(state))
     except BlenderFailure as exc:
