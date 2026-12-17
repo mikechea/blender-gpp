@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+
+def slugify(prompt: str, max_length: int = 40) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", prompt.lower()).strip("-")
+    return slug[:max_length].rstrip("-") or "asset"
+
+
+class RunFolder:
+    """runs/<timestamp>-<slug>/ holding everything one asset request recorded."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    @classmethod
+    def create(cls, root: Path, prompt: str) -> RunFolder:
+        stem = f"{datetime.now():%Y%m%d-%H%M%S}-{slugify(prompt)}"
+        path, n = root / stem, 1
+        while path.exists():
+            n += 1
+            path = root / f"{stem}-{n}"
+        path.mkdir(parents=True)
+        return cls(path)
+
+    @property
+    def spec(self) -> Path:
+        return self.path / "spec.json"
+
+    @property
+    def asset(self) -> Path:
+        return self.path / "asset.glb"
+
+    @property
+    def summary(self) -> Path:
+        return self.path / "summary.json"
+
+    def iteration(self, number: int) -> Path:
+        path = self.path / f"iteration-{number}"
+        path.mkdir(exist_ok=True)
+        return path
+
+    def tool_calls(self, iteration: int) -> Path:
+        return self.iteration(iteration) / "tool_calls.json"
+
+    @staticmethod
+    def write_json(path: Path, data: Any) -> None:
+        path.write_text(json.dumps(data, indent=2) + "\n")

@@ -33,6 +33,7 @@ typeCheckingMode = "basic"
 pythonVersion = "3.13"
 venvPath = "."
 venv = ".venv"
+reportMissingModuleSource = "none"
 
 [dependency-groups]
 dev = [
