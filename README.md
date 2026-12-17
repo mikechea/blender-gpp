@@ -65,19 +65,15 @@ uv run pytest
 
 ### Use the Blender tools from an MCP client
 
-Run the server over stdio:
+The server speaks MCP over stdio, so it waits silently for a client rather than doing anything on its own.
+
+To try the tools interactively in the MCP Inspector, run this from the repo folder and click **Connect** in the browser tab that opens:
 
 ```bash
-uv run blender-gpp-server
+npx @modelcontextprotocol/inspector uv run blender-gpp-server
 ```
 
-To try the tools interactively in the MCP Inspector:
-
-```bash
-npx @modelcontextprotocol/inspector uv --directory /path/to/blender-gpp run blender-gpp-server
-```
-
-To add it to Claude Desktop, Cursor, or another MCP client, use a config like this:
+To add it to Claude Desktop, Cursor, or another MCP client, use a config like this, replacing `/path/to/blender-gpp` with the absolute path to your clone:
 
 ```json
 {
