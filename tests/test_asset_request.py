@@ -3,13 +3,14 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 from fakes import ScriptedChatModel, part, spec_message, tool_calls
 from langchain_core.messages import AIMessage, ToolMessage
 from mcp import StdioServerParameters
 
 from blender_gpp import scene
 from blender_gpp.asset_request import RoleModels, Settings, request_asset
-from blender_gpp.blender import BlenderConnection
+from blender_gpp.blender import BlenderServer
 from blender_gpp.server import mcp
 
 BUILDER_TOOLS = {"add_primitive", "transform", "duplicate", "delete", "set_material", "add_modifier", "list_scene"}
@@ -33,7 +34,7 @@ def request(
     tmp_path: Path,
     planner_script: list[AIMessage],
     builder_script: list[AIMessage],
-    blender: BlenderConnection = mcp,
+    blender: BlenderServer = mcp,
     **settings,
 ):
     planner = ScriptedChatModel(script=planner_script)
@@ -49,7 +50,7 @@ def request(
     return result, planner, builder
 
 
-def test_one_pass_build_exports_the_asset(tmp_path):
+def test_single_iteration_builds_and_exports_the_asset(tmp_path):
     result, _, _ = request(tmp_path, [spec_message(TABLE)], BUILD_TABLE)
 
     assert result.stop_reason == "iteration_budget"
@@ -142,7 +143,7 @@ def test_invalid_spec_is_retried_once_with_the_reason(tmp_path):
 
     assert result.stop_reason == "iteration_budget"
     assert len(planner.calls) == 2
-    assert "leg" in planner.calls[1]["messages"][-1].content
+    assert any("leg" in str(m.content) for m in planner.calls[1]["messages"][2:])
     assert json.loads((result.run_folder / "spec.json").read_text()) == {"parts": TABLE}
 
 
@@ -172,6 +173,18 @@ def test_blender_server_failure_mid_run_fails_and_keeps_the_record(tmp_path):
     assert json.loads((folder / "summary.json").read_text())["stop_reason"] == "failed"
     assert not (folder / "asset.glb").exists()
     assert "add_primitive" in (folder / "server.log").read_text()
+
+
+def test_model_error_is_raised_after_recording_a_failed_run(tmp_path):
+    builder_script = [tool_calls(("add_primitive", {"kind": "cube", "name": "leg", "size": [1, 1, 1]}))]
+
+    with pytest.raises(AssertionError, match="script exhausted"):
+        request(tmp_path, [spec_message(TABLE)], builder_script)
+
+    [folder] = tmp_path.iterdir()
+    summary = json.loads((folder / "summary.json").read_text())
+    assert summary["stop_reason"] == "failed" and "script exhausted" in summary["error"]
+    assert [c["tool"] for c in json.loads((folder / "iteration-1" / "tool_calls.json").read_text())] == ["add_primitive"]
 
 
 def test_blender_server_that_never_starts_fails_the_run(tmp_path):

@@ -50,14 +50,14 @@ def build_graph(
         try:
             await blender.call("reset_scene")
         except BlenderFailure as exc:
-            return {"stop_reason": "failed", "error": str(exc)}
+            return _failed(str(exc))
         return {}
 
     async def planner(state: BuildState) -> Update:
         try:
             spec = await plan(planner_model, state["prompt"])
         except PlannerFailed as exc:
-            return {"stop_reason": "failed", "error": f"planner returned an invalid spec twice: {exc}"}
+            return _failed(f"planner returned no valid spec: {exc}")
         folder.write_json(folder.spec, spec.model_dump())
         return {"spec": spec}
 
@@ -69,7 +69,7 @@ def build_graph(
             tools = await blender.tools(BUILDER_TOOLS)
             await build(builder_model, tools, state["prompt"], _spec(state), max_tool_calls, calls)
         except BlenderFailure as exc:
-            update |= {"stop_reason": "failed", "error": str(exc)}
+            update |= _failed(str(exc))
         finally:
             folder.write_json(folder.tool_calls(iteration), calls)
         errors = sum(is_tool_error(c["result"]) for c in calls)
@@ -82,9 +82,9 @@ def build_graph(
         try:
             result = await blender.call("export_glb", {"path": str(folder.asset)})
         except BlenderFailure as exc:
-            return {"stop_reason": "failed", "error": str(exc)}
+            return _failed(str(exc))
         if is_tool_error(result):
-            return {"stop_reason": "failed", "error": f"export failed: {result['error']} ({result['hint']})"}
+            return _failed(f"export failed: {result['error']} ({result['hint']})")
         # Without a critic there is one iteration per asset request, so the budget is always spent.
         return {"asset_path": folder.asset, "stop_reason": "iteration_budget"}
 
@@ -102,6 +102,10 @@ def build_graph(
     graph.add_conditional_edges("builder", unless_stopped("export"), ["export", END])
     graph.add_edge("export", END)
     return graph.compile()
+
+
+def _failed(error: str) -> Update:
+    return {"stop_reason": "failed", "error": error}
 
 
 def _spec(state: BuildState) -> Spec:

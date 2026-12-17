@@ -21,7 +21,7 @@ where). Prefer the fewest parts that make the asset recognizable.
 
 BUILDER = """You build low-poly hard-surface 3D assets in Blender by calling tools.
 
-Build every part in the spec in one pass. Add each part with add_primitive using
+Build every part in the spec. Add each part with add_primitive using
 the part's exact name, kind, and size, then give it the part's color with
 set_material. Place parts so they touch as their relations describe: nothing
 floats and nothing sinks. For a part stacked on another, set its z to the lower

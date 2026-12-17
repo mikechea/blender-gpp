@@ -63,6 +63,20 @@ uv sync
 uv run pytest
 ```
 
+### Turn a prompt into an asset
+
+Put `ANTHROPIC_API_KEY=...` in a `.env` file in the repo folder (it is git-ignored), then:
+
+```bash
+uv run blender-gpp "a low-poly lighthouse on a rock"
+```
+
+The planner writes a spec, the builder builds it with the primitive tools, and the scene is exported. The command prints the run folder, the stop reason, and the asset path. Each run folder, `runs/<timestamp>-<slug>/`, holds `spec.json`, `iteration-1/tool_calls.json` (every builder tool call with its result), `asset.glb`, `summary.json`, and `server.log`.
+
+There is no critic yet, so every asset request is a single iteration: a successful run stops with `iteration_budget`, and a run that can't finish (the planner returns an invalid spec twice, or the Blender server fails) stops with `failed`.
+
+Each role's model is a `provider:model` string for LangChain's `init_chat_model`, Claude Sonnet by default: `--planner-model anthropic:claude-sonnet-5-5 --builder-model ...`. Other providers need their LangChain package installed (for example `langchain-aws` for `bedrock_converse:...`). Set the standard `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` variables to trace runs to LangSmith; nothing else changes without them.
+
 ### Use the Blender tools from an MCP client
 
 The server speaks MCP over stdio, so it waits silently for a client rather than doing anything on its own.
@@ -116,9 +130,15 @@ A raw `exec_python` tool exists for comparing tool designs. It is off by default
 
 ```
 src/blender_gpp/
-  scene.py     Blender operations behind the tools (no MCP code)
-  server.py    MCP server: tool definitions and error handling
-tests/         Tool-layer tests against headless Blender
+  scene.py          Blender operations behind the tools (no MCP code)
+  server.py         MCP server: tool definitions and error handling
+  asset_request.py  Entry point: prompt, settings, role models, Blender server -> run result
+  build_loop.py     LangGraph build loop: prepare scene, planner, builder, export
+  planner.py        Spec as structured output, retried once with the rejection reason
+  builder.py        Tool-calling builder bound to the modeling tools, capped per iteration
+  blender.py        MCP client side: Blender tools adapted to LangChain tools
+  cli.py            The blender-gpp command
+tests/              Tool-layer tests, and build-loop tests with scripted fake models
 docs/
   plan.md      Architecture, decisions, roadmap
   design/      Design docs with trade-offs for each major area

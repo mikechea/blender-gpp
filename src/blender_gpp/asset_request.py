@@ -13,7 +13,7 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
-from blender_gpp.blender import BlenderConnection, BlenderFailure, connect
+from blender_gpp.blender import BlenderFailure, BlenderServer, connect, describe, root_exception
 from blender_gpp.build_loop import BuildState, StopReason, build_graph, initial_state
 from blender_gpp.run_folder import RunFolder
 
@@ -39,7 +39,7 @@ class RunResult:
     tool_errors: int
     error: str | None = None
 
-    def to_json(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "run_folder": str(self.run_folder),
             "stop_reason": self.stop_reason,
@@ -51,16 +51,20 @@ class RunResult:
 
 
 async def request_asset(
-    prompt: str, settings: Settings, models: RoleModels, blender: BlenderConnection
+    prompt: str, settings: Settings, models: RoleModels, blender: BlenderServer
 ) -> RunResult:
     folder = RunFolder.create(settings.run_root, prompt)
     state = initial_state(prompt)
+    unexpected: BaseException | None = None
     try:
         async with connect(blender, folder.server_log) as session:
             graph = build_graph(models.planner, models.builder, session, folder, settings.max_tool_calls)
             state = BuildState(**await graph.ainvoke(state))
     except BlenderFailure as exc:
         state["stop_reason"], state["error"] = "failed", str(exc)
+    except Exception as exc:
+        unexpected = root_exception(exc)
+        state["stop_reason"], state["error"] = "failed", describe(exc)
     result = RunResult(
         run_folder=folder.path,
         stop_reason=state.get("stop_reason", "failed"),
@@ -69,5 +73,7 @@ async def request_asset(
         tool_errors=state["tool_errors"],
         error=state.get("error"),
     )
-    folder.write_json(folder.summary, {"prompt": prompt, **result.to_json()})
+    folder.write_json(folder.summary, {"prompt": prompt, **result.to_dict()})
+    if unexpected is not None:
+        raise unexpected
     return result

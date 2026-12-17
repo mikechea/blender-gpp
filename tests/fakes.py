@@ -10,8 +10,9 @@ from pydantic import Field
 class ScriptedChatModel(BaseChatModel):
     """Replays scripted AIMessages and records what each call was given.
 
-    Supports bind_tools, and so with_structured_output, which LangChain builds
-    on top of tool calling.
+    Supports bind_tools. with_structured_output is LangChain's default, which
+    ignores `method` and reads the structured output from a tool call, so
+    script it with spec_message.
     """
 
     script: list[AIMessage]

@@ -18,7 +18,7 @@ from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.server.mcpserver import MCPServer
 
-BlenderConnection = MCPServer | StdioServerParameters
+BlenderServer = MCPServer | StdioServerParameters
 
 
 class BlenderFailure(Exception):
@@ -34,7 +34,7 @@ class Blender:
         try:
             result = await self._client.call_tool(name, arguments or {})
         except Exception as exc:
-            raise BlenderFailure(f"{name}: {_describe(exc)}") from exc
+            raise BlenderFailure(f"{name}: {describe(exc)}") from exc
         text = "\n".join(c.text for c in result.content if c.type == "text")
         if result.is_error:
             return {"error": text, "hint": "check the arguments against the tool's schema"}
@@ -46,7 +46,7 @@ class Blender:
         try:
             listed = await self._client.list_tools()
         except Exception as exc:
-            raise BlenderFailure(f"list_tools: {_describe(exc)}") from exc
+            raise BlenderFailure(f"list_tools: {describe(exc)}") from exc
         return [self._adapt(t.name, t.description or "", t.input_schema) for t in listed.tools if t.name in wanted]
 
     def _adapt(self, name: str, description: str, schema: dict[str, Any]) -> StructuredTool:
@@ -57,21 +57,27 @@ class Blender:
 
 
 @asynccontextmanager
-async def connect(connection: BlenderConnection, server_log: Path) -> AsyncIterator[Blender]:
-    """Open a client session. A stdio server's stderr goes to server_log."""
+async def connect(server: BlenderServer, server_log: Path) -> AsyncIterator[Blender]:
+    """Connect in-process, or launch the server over stdio with its stderr in server_log."""
     async with AsyncExitStack() as stack:
-        if isinstance(connection, StdioServerParameters):
-            client = Client(stdio_client(connection, errlog=stack.enter_context(server_log.open("w"))))
+        if isinstance(server, StdioServerParameters):
+            client = Client(stdio_client(server, errlog=stack.enter_context(server_log.open("w"))))
         else:
-            client = Client(connection)
+            client = Client(server)
         try:
             await stack.enter_async_context(client)
         except Exception as exc:
-            raise BlenderFailure(f"could not connect to the Blender server: {_describe(exc)}") from exc
+            raise BlenderFailure(f"could not connect to the Blender server: {describe(exc)}") from exc
         yield Blender(client)
 
 
-def _describe(exc: BaseException) -> str:
+def root_exception(exc: BaseException) -> BaseException:
+    """The first exception inside the groups the client's task group wraps errors in."""
     while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
         exc = exc.exceptions[0]
+    return exc
+
+
+def describe(exc: BaseException) -> str:
+    exc = root_exception(exc)
     return f"{type(exc).__name__}: {exc}"
