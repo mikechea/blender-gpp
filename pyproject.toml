@@ -1,0 +1,28 @@
+[project]
+name = "blender-gpp"
+version = "0.1.0"
+description = "Prompt-to-3D-asset agents built on a headless Blender MCP server"
+authors = [
+    { name = "Michael Chea", email = "cheamike@gmail.com" }
+]
+requires-python = "==3.13.*"
+dependencies = [
+    "bpy>=5.3.1",
+    "mcp[cli]>=2.3.0",
+    "pillow>=13.0.0",
+]
+
+[project.scripts]
+blender-gpp-server = "blender_gpp.server:main"
+
+[build-system]
+requires = ["uv_build>=0.11.21,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
