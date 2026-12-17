@@ -2,7 +2,7 @@
 
 A headless Blender MCP server with small primitive tools, plus a LangGraph planner/builder/critic loop that renders previews and converges on a low-poly asset. Then evals, LangSmith tracing, and recipe memory. Each phase is a way to learn one AI concept: tool design, vision feedback loops, multi-agent orchestration, evals, and retrieval.
 
-Vocabulary is in `GLOSSARY.md`. Hard-to-reverse decisions are in `docs/adr/`.
+Vocabulary is in `GLOSSARY.md`. Hard-to-reverse decisions are in `docs/adr/`. Design docs with trade-offs for each major area are in `docs/design/`.
 
 ## Architecture
 

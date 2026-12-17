@@ -1,6 +1,6 @@
 # blender-gpp
 
-Prompt-to-3D-asset agents built on a headless Blender MCP server. See `docs/plan.md` for the architecture, decisions, and roadmap.
+Prompt-to-3D-asset agents built on a headless Blender MCP server. See `docs/plan.md` for the architecture, decisions, and roadmap, and `docs/design/` for design docs with trade-offs.
 
 ## Agent skills
 

@@ -57,3 +57,7 @@ _Avoid_: Limit, quota
 **Run**:
 The recorded outputs of one asset request: its spec, every iteration's render and critique, and the final asset.
 _Avoid_: Session, job, log
+
+**Recipe**:
+A converged run's prompt, spec, builder tool calls, and score, kept so the planner can reuse it on similar prompts.
+_Avoid_: Template, example, memory entry
