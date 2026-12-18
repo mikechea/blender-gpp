@@ -1,7 +1,9 @@
-"""The build loop graph: prepare scene, planner, builder, export.
+"""The build loop graph: prepare scene, planner, builder, capture, critic, router, export.
 
 Every node is async so tool calls stay on the event loop that owns the Blender
-connection. A node that sets stop_reason ends the run.
+connection. A failure node sets stop_reason="failed" and ends the run; the
+router sets stop_reason to converge or stop at the iteration budget and routes
+to export.
 """
 
 from __future__ import annotations
@@ -13,7 +15,8 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 
 from blender_gpp.blender import Blender, BlenderFailure
-from blender_gpp.builder import BUILDER_TOOLS, build, is_tool_error
+from blender_gpp.builder import BUILDER_TOOLS, build, is_tool_error, patch
+from blender_gpp.critic import CriticFailed, Critique, critique
 from blender_gpp.planner import PlannerFailed, plan
 from blender_gpp.run_folder import RunFolder
 from blender_gpp.spec import Spec
@@ -26,7 +29,10 @@ class BuildState(TypedDict):
     iteration: int
     tool_calls: int
     tool_errors: int
+    scores: list[float]
     spec: NotRequired[Spec]
+    scene_graph: NotRequired[dict[str, Any]]
+    last_critique: NotRequired[Critique]
     asset_path: NotRequired[Path]
     stop_reason: NotRequired[StopReason]
     error: NotRequired[str]
@@ -36,15 +42,18 @@ Update = dict[str, Any]
 
 
 def initial_state(prompt: str) -> BuildState:
-    return {"prompt": prompt, "iteration": 0, "tool_calls": 0, "tool_errors": 0}
+    return {"prompt": prompt, "iteration": 0, "tool_calls": 0, "tool_errors": 0, "scores": []}
 
 
 def build_graph(
     planner_model: BaseChatModel,
     builder_model: BaseChatModel,
+    critic_model: BaseChatModel,
     blender: Blender,
     folder: RunFolder,
     max_tool_calls: int,
+    max_iterations: int,
+    threshold: float,
 ):
     async def prepare_scene(state: BuildState) -> Update:
         try:
@@ -67,7 +76,11 @@ def build_graph(
         update: Update = {"iteration": iteration}
         try:
             tools = await blender.tools(BUILDER_TOOLS)
-            await build(builder_model, tools, state["prompt"], _spec(state), max_tool_calls, calls)
+            if iteration == 1:
+                await build(builder_model, tools, state["prompt"], _spec(state), max_tool_calls, calls)
+            else:
+                last = _critique(state)
+                await patch(builder_model, tools, last.issues, _scene_graph(state), max_tool_calls, calls)
         except BlenderFailure as exc:
             update |= _failed(str(exc))
         finally:
@@ -78,6 +91,46 @@ def build_graph(
             "tool_errors": state["tool_errors"] + errors,
         }
 
+    async def capture(state: BuildState) -> Update:
+        iteration = state["iteration"]
+        try:
+            saved = await blender.call("save_blend", {"path": str(folder.scene(iteration))})
+            if is_tool_error(saved):
+                return _failed(f"capture failed (save_blend): {saved['error']} ({saved.get('hint', '')})")
+            rendered = await blender.render_views(folder.contact_sheet(iteration))
+            if is_tool_error(rendered):
+                return _failed(f"capture failed (render_views): {rendered['error']} ({rendered.get('hint', '')})")
+            scene_graph = await blender.call("list_scene")
+            if is_tool_error(scene_graph):
+                return _failed(f"capture failed (list_scene): {scene_graph['error']} ({scene_graph.get('hint', '')})")
+        except BlenderFailure as exc:
+            return _failed(str(exc))
+        folder.write_json(folder.scene_graph(iteration), scene_graph)
+        return {"scene_graph": scene_graph}
+
+    async def critic(state: BuildState) -> Update:
+        iteration = state["iteration"]
+        try:
+            result = await critique(
+                critic_model,
+                state["prompt"],
+                _spec(state),
+                _scene_graph(state),
+                folder.contact_sheet(iteration),
+            )
+        except CriticFailed as exc:
+            return _failed(f"critic returned no valid critique: {exc}")
+        folder.write_json(folder.critique(iteration), result.model_dump())
+        return {"last_critique": result, "scores": [*state["scores"], result.score]}
+
+    async def router(state: BuildState) -> Update:
+        score = state["scores"][-1]
+        if score >= threshold:
+            return {"stop_reason": "converged"}
+        if state["iteration"] >= max_iterations:
+            return {"stop_reason": "iteration_budget"}
+        return {}
+
     async def export(state: BuildState) -> Update:
         try:
             result = await blender.call("export_glb", {"path": str(folder.asset)})
@@ -85,21 +138,29 @@ def build_graph(
             return _failed(str(exc))
         if is_tool_error(result):
             return _failed(f"export failed: {result['error']} ({result['hint']})")
-        # Without a critic there is one iteration per asset request, so the budget is always spent.
-        return {"asset_path": folder.asset, "stop_reason": "iteration_budget"}
+        return {"asset_path": folder.asset}
 
     def unless_stopped(next_node: str):
         return lambda state: END if "stop_reason" in state else next_node
+
+    def after_router(state: BuildState) -> str:
+        return "export" if "stop_reason" in state else "builder"
 
     graph = StateGraph(BuildState)
     graph.add_node("prepare_scene", prepare_scene)
     graph.add_node("planner", planner)
     graph.add_node("builder", builder)
+    graph.add_node("capture", capture)
+    graph.add_node("critic", critic)
+    graph.add_node("router", router)
     graph.add_node("export", export)
     graph.add_edge(START, "prepare_scene")
     graph.add_conditional_edges("prepare_scene", unless_stopped("planner"), ["planner", END])
     graph.add_conditional_edges("planner", unless_stopped("builder"), ["builder", END])
-    graph.add_conditional_edges("builder", unless_stopped("export"), ["export", END])
+    graph.add_conditional_edges("builder", unless_stopped("capture"), ["capture", END])
+    graph.add_conditional_edges("capture", unless_stopped("critic"), ["critic", END])
+    graph.add_conditional_edges("critic", unless_stopped("router"), ["router", END])
+    graph.add_conditional_edges("router", after_router, ["builder", "export"])
     graph.add_edge("export", END)
     return graph.compile()
 
@@ -110,5 +171,17 @@ def _failed(error: str) -> Update:
 
 def _spec(state: BuildState) -> Spec:
     if "spec" not in state:
-        raise RuntimeError("the builder ran before the planner produced a spec")
+        raise RuntimeError("node ran before the planner produced a spec")
     return state["spec"]
+
+
+def _scene_graph(state: BuildState) -> dict[str, Any]:
+    if "scene_graph" not in state:
+        raise RuntimeError("node ran before capture recorded a scene graph")
+    return state["scene_graph"]
+
+
+def _critique(state: BuildState) -> Critique:
+    if "last_critique" not in state:
+        raise RuntimeError("builder patch ran before the critic produced a critique")
+    return state["last_critique"]

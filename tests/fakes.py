@@ -12,7 +12,7 @@ class ScriptedChatModel(BaseChatModel):
 
     Supports bind_tools. with_structured_output is LangChain's default, which
     ignores `method` and reads the structured output from a tool call, so
-    script it with spec_message.
+    script it with spec_message or critique_message.
     """
 
     script: list[AIMessage]
@@ -46,3 +46,12 @@ def spec_message(parts: list[dict]) -> AIMessage:
 
 def part(name: str, kind: str = "cube", size=(1.0, 1.0, 1.0), color: str = "#888888", relation: str = "on the ground") -> dict:
     return {"name": name, "kind": kind, "size": list(size), "color": color, "relation": relation}
+
+
+def issue(part_name: str, problem: str = "misaligned", suggested_fix: str = "move it") -> dict:
+    return {"part": part_name, "problem": problem, "suggested_fix": suggested_fix}
+
+
+def critique_message(score: float = 8.0, issues: list[dict] | None = None, rubric: dict | None = None) -> AIMessage:
+    scores = rubric or {"parts_present": score, "proportions": score, "silhouette": score, "colors": score}
+    return tool_calls(("Critique", {"rubric": scores, "score": score, "issues": issues or []}))

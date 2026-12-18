@@ -14,5 +14,9 @@ from blender_gpp.asset_request import RoleModels
 DEFAULT_MODEL = "anthropic:claude-sonnet-5-5"
 
 
-def load_role_models(planner: str, builder: str) -> RoleModels:
-    return RoleModels(planner=init_chat_model(planner), builder=init_chat_model(builder))
+def load_role_models(planner: str, builder: str, critic: str) -> RoleModels:
+    return RoleModels(
+        planner=init_chat_model(planner),
+        builder=init_chat_model(builder),
+        critic=init_chat_model(critic),
+    )
