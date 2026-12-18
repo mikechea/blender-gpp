@@ -73,7 +73,7 @@ uv run blender-gpp "a low-poly lighthouse on a rock"
 
 The planner writes a spec, the builder builds it with the primitive tools, and each iteration saves the scene, renders a 4-view contact sheet, and asks a vision critic to score it and return up to three issues. When the score is below the threshold, the builder patches the scene using only those issues and the current scene graph. The command prints the run folder, stop reason, final score, and asset path. Each run folder, `runs/<timestamp>-<slug>/`, holds `spec.json`, `asset.glb`, `summary.json`, `server.log`, and one `iteration-<n>/` directory per iteration (`scene.blend`, `contact_sheet.png`, `scene.json`, `critique.json`, `tool_calls.json`).
 
-A run stops with `converged` once the critic score reaches `--threshold` (default `8`), with `iteration_budget` at `--max-iterations` (default `6`), or with `failed` if the planner returns an invalid spec twice, the critic returns no valid critique, or the Blender server fails.
+A run stops with `converged` once the critic score reaches `--threshold` (default `8`), with `plateau` after two consecutive iterations without a new best score, with `iteration_budget` at `--max-iterations` (default `6`), or with `failed` if the planner returns an invalid spec twice, the critic returns no valid critique, or the Blender server fails. Whenever a critique scores below the best so far, the scene is reverted to the best version and the builder is told its previous fix was reverted; on any stop, the best version (if one exists) is loaded before exporting `asset.glb`.
 
 Each role's model is a `provider:model` string for LangChain's `init_chat_model`, Claude Sonnet by default: `--planner-model`, `--builder-model`, and `--critic-model` (the critic must accept image input). Other providers need their LangChain package installed (for example `langchain-aws` for `bedrock_converse:...`). Set the standard `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` variables to trace runs to LangSmith; nothing else changes without them.
 
@@ -133,7 +133,7 @@ src/blender_gpp/
   scene.py          Blender operations behind the tools (no MCP code)
   server.py         MCP server: tool definitions and error handling
   asset_request.py  Entry point: prompt, settings, role models, Blender server -> run result
-  build_loop.py     LangGraph build loop: planner, builder, capture, critic, router, export
+  build_loop.py     LangGraph build loop: planner, builder, capture, critic, router, restore, export
   planner.py        Spec as structured output, retried once with the rejection reason
   builder.py        Tool-calling builder bound to the modeling tools, builds or patches
   critic.py         Vision critic returning rubric scores, overall score, and up to 3 issues

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -184,6 +185,157 @@ def test_builder_receives_only_issues_and_scene_graph_on_later_iterations(tmp_pa
     assert not any(isinstance(m.content, list) for m in patch_messages)
 
 
+def test_reverts_to_best_version_on_score_drop_and_tells_builder(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(
+            ("transform", {"name": "tabletop", "location": [0, 0, 5.0]}),
+            ("add_primitive", {"kind": "cube", "name": "bad_part", "size": [1, 1, 1]}),
+        ),
+        AIMessage(content="Bad fix."),
+        AIMessage(content="Left reverted scene intact."),
+        AIMessage(content="Done."),
+    ]
+    critic_script = [
+        critique_message(6.0, [issue("tabletop", "too low", "raise it")]),
+        critique_message(3.0, [issue("tabletop", "too high", "lower it")]),
+        critique_message(7.0, [issue("tabletop", "slightly off", "nudge it")]),
+        critique_message(8.5),
+    ]
+
+    result, _, builder, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "converged"
+    assert (result.best_iteration, result.best_score) == (4, 8.5)
+    iter2_prompt = str(builder.calls[len(BUILD_TABLE)]["messages"][-1].content)
+    iter3_prompt = str(builder.calls[len(BUILD_TABLE) + 2]["messages"][-1].content)
+    iter4_prompt = str(builder.calls[len(BUILD_TABLE) + 3]["messages"][-1].content)
+    assert "revert" not in iter2_prompt.lower()
+    assert "revert" in iter3_prompt.lower()
+    assert "bad_part" not in iter3_prompt
+    assert "revert" not in iter4_prompt.lower()
+    it3_scene = json.loads((result.run_folder / "iteration-3" / "scene.json").read_text())
+    by_name = {p["name"]: p for p in it3_scene["parts"]}
+    assert sorted(by_name) == ["leg", "tabletop"]
+    assert by_name["tabletop"]["location"] == [0.0, 0.0, 0.7]
+
+
+def test_tie_score_does_not_revert_or_replace_best_iteration(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("transform", {"name": "tabletop", "location": [0, 0, 0.72]})),
+        AIMessage(content="Nudged tabletop."),
+        AIMessage(content="Done."),
+    ]
+    critic_script = [
+        critique_message(6.0, [issue("tabletop", "too low", "raise it")]),
+        critique_message(6.0, [issue("tabletop", "still off", "try again")]),
+        critique_message(8.0),
+    ]
+
+    result, _, builder, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "converged"
+    iter3_prompt = str(builder.calls[len(BUILD_TABLE) + 2]["messages"][-1].content)
+    assert "revert" not in iter3_prompt.lower()
+    it3_scene = json.loads((result.run_folder / "iteration-3" / "scene.json").read_text())
+    by_name = {p["name"]: p for p in it3_scene["parts"]}
+    assert by_name["tabletop"]["location"] == [0.0, 0.0, 0.72]
+
+
+def test_stops_on_plateau_after_two_iterations_without_a_new_best(tmp_path):
+    builder_script = [*BUILD_TABLE, *(AIMessage(content="Patched.") for _ in range(3))]
+    critic_script = [critique_message(s) for s in (5.0, 6.0, 4.0, 6.0)]
+
+    result, _, _, critic = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "plateau"
+    assert result.scores == (5.0, 6.0, 4.0, 6.0)
+    assert (result.best_iteration, result.best_score) == (2, 6.0)
+    assert len(critic.calls) == 4
+    assert not (result.run_folder / "iteration-5").exists()
+    summary = json.loads((result.run_folder / "summary.json").read_text())
+    assert (summary["stop_reason"], summary["best_iteration"], summary["best_score"]) == ("plateau", 2, 6.0)
+
+
+def test_plateau_counter_resets_on_new_best(tmp_path):
+    builder_script = [*BUILD_TABLE, *(AIMessage(content="Patched.") for _ in range(4))]
+    critic_script = [critique_message(s) for s in (5.0, 5.0, 6.0, 5.0, 8.0)]
+
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "converged"
+    assert (result.best_iteration, result.best_score) == (5, 8.0)
+
+
+def test_non_positive_plateau_patience_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="plateau_patience"):
+        request(tmp_path, [spec_message(TABLE)], BUILD_TABLE, plateau_patience=0)
+
+
+def _glb_node_names(path: Path) -> set[str]:
+    data = path.read_bytes()
+    assert data[:4] == b"glTF"
+    length, chunk_type = struct.unpack_from("<I4s", data, 12)
+    assert chunk_type == b"JSON"
+    payload = json.loads(data[20 : 20 + length].decode("utf-8"))
+    return {node["name"] for node in payload.get("nodes", [])}
+
+
+def test_exports_best_version_when_stopped_on_plateau(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("add_primitive", {"kind": "cube", "name": "good_part", "size": [0.2, 0.2, 0.2]})),
+        AIMessage(content="Added good part."),
+        tool_calls(("add_primitive", {"kind": "cube", "name": "bad_part_1", "size": [0.2, 0.2, 0.2]})),
+        AIMessage(content="Added bad part 1."),
+        tool_calls(("add_primitive", {"kind": "cube", "name": "bad_part_2", "size": [0.2, 0.2, 0.2]})),
+        AIMessage(content="Added bad part 2."),
+    ]
+    critic_script = [critique_message(s) for s in (5.0, 7.0, 4.0, 6.0)]
+
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "plateau"
+    assert (result.best_iteration, result.best_score) == (2, 7.0)
+    assert result.asset_path is not None
+    assert _glb_node_names(result.asset_path) == {"leg", "tabletop", "good_part"}
+    assert {p["name"] for p in scene.list_scene()["parts"]} == {"leg", "tabletop", "good_part"}
+
+
+def test_exports_best_version_when_stopped_on_iteration_budget(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("add_primitive", {"kind": "cube", "name": "bad_part", "size": [0.2, 0.2, 0.2]})),
+        AIMessage(content="Added bad part."),
+    ]
+    critic_script = [critique_message(7.0), critique_message(4.0)]
+
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script, max_iterations=2)
+
+    assert result.stop_reason == "iteration_budget"
+    assert (result.best_iteration, result.best_score) == (1, 7.0)
+    assert result.asset_path is not None
+    assert _glb_node_names(result.asset_path) == {"leg", "tabletop"}
+
+
+def test_exports_best_version_when_later_iteration_fails(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("add_primitive", {"kind": "cube", "name": "bad_part", "size": [0.2, 0.2, 0.2]})),
+        AIMessage(content="Added bad part."),
+    ]
+    critic_script = [critique_message(6.0), AIMessage(content="Not a critique")]
+
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "failed"
+    assert result.error and "critic" in result.error
+    assert (result.best_iteration, result.best_score) == (1, 6.0)
+    assert result.asset_path is not None
+    assert _glb_node_names(result.asset_path) == {"leg", "tabletop"}
+
+
 def test_empty_scene_fails_cleanly_at_capture(tmp_path):
     result, _, _, critic = request(tmp_path, [spec_message(TABLE)], [AIMessage(content="Done.")])
 
@@ -201,6 +353,7 @@ def test_invalid_critique_fails_the_run_and_keeps_capture_artifacts(tmp_path):
     assert result.stop_reason == "failed"
     assert result.asset_path is None
     assert result.scores == ()
+    assert result.best_iteration is None and result.best_score is None
     it1 = result.run_folder / "iteration-1"
     assert (it1 / "scene.blend").is_file()
     assert (it1 / "contact_sheet.png").is_file()
@@ -235,10 +388,13 @@ def test_run_folder_records_spec_tool_calls_asset_and_summary(tmp_path):
         "stop_reason": "converged",
         "asset_path": str(folder / "asset.glb"),
         "scores": [8.0],
+        "best_iteration": 1,
+        "best_score": 8.0,
         "tool_calls": 3,
         "tool_errors": 0,
         "error": None,
     }
+    assert (result.best_iteration, result.best_score) == (1, 8.0)
     assert (result.tool_calls, result.tool_errors) == (3, 0)
 
 
