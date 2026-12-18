@@ -7,12 +7,18 @@ the event loop's thread instead of a worker pool.
 from __future__ import annotations
 
 import os
-from typing import Callable
+from collections.abc import Callable
 
 from mcp.server.mcpserver import Image, MCPServer
 
-from blender_gpp import scene
-from blender_gpp.scene import BooleanOperation, ModifierKind, PrimitiveKind, SceneError
+from blender_gpp.kinds import BooleanOperation, ModifierKind, PrimitiveKind
+from blender_gpp.stdio import stdout_to_stderr
+
+# Over stdio, fd 1 is the protocol wire, and Blender logs to it: at import when
+# OCIO is set, and from add-ons such as the glTF exporter.
+with stdout_to_stderr():
+    from blender_gpp import scene
+    from blender_gpp.scene import SceneError
 
 INSTRUCTIONS = """Build low-poly hard-surface 3D assets in Blender.
 Units are meters, Z is up, angles are degrees. Every part's location is its
@@ -157,6 +163,9 @@ if os.environ.get("BLENDER_GPP_EXEC_PYTHON") == "1":
 def main() -> None:
     scene.reset_scene()
     mcp.run()
+    # The transport diverts fd 1 only while serving; output still buffered in
+    # sys.stdout flushes at exit, after fd 1 is back on the wire.
+    os.dup2(2, 1)
 
 
 if __name__ == "__main__":

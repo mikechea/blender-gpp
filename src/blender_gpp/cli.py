@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
+from mcp import StdioServerParameters
+
+from blender_gpp.asset_request import Settings, request_asset
+from blender_gpp.models import DEFAULT_MODEL, load_role_models
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="blender-gpp", description="Turn a prompt into a low-poly 3D asset.")
+    parser.add_argument("prompt")
+    parser.add_argument("--run-root", type=Path, default=Settings.run_root, help="where run folders go")
+    parser.add_argument("--max-tool-calls", type=int, default=Settings.max_tool_calls, help="builder tool calls per iteration")
+    parser.add_argument("--planner-model", default=DEFAULT_MODEL, help="provider:model")
+    parser.add_argument("--builder-model", default=DEFAULT_MODEL, help="provider:model")
+    args = parser.parse_args(argv)
+
+    load_dotenv()
+    models = load_role_models(args.planner_model, args.builder_model)
+    settings = Settings(run_root=args.run_root, max_tool_calls=args.max_tool_calls)
+    server = StdioServerParameters(command=sys.executable, args=["-m", "blender_gpp.server"])
+    result = asyncio.run(request_asset(args.prompt, settings, models, server))
+
+    print(f"run folder:  {result.run_folder}")
+    print(f"stop reason: {result.stop_reason}")
+    print(f"asset:       {result.asset_path or '-'}")
+    print(f"tool calls:  {result.tool_calls} ({result.tool_errors} errors)")
+    if result.error:
+        print(f"error:       {result.error}")
+    return 1 if result.stop_reason == "failed" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
