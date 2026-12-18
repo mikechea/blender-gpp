@@ -17,7 +17,7 @@ MAX_ISSUES = 3
 
 class RubricScores(BaseModel):
     parts_present: float = Field(ge=0, le=10, description="All parts from the spec are present")
-    proportions: float = Field(ge=0, le=10, description="Sizes and ratios match the spec and prompt")
+    proportions: float = Field(ge=0, le=10, description="Sizes and ratios match the spec")
     silhouette: float = Field(ge=0, le=10, description="Overall shape and part contact read clearly")
     colors: float = Field(ge=0, le=10, description="Flat colors match the spec")
 
@@ -42,18 +42,13 @@ class CriticFailed(Exception):
 
 async def critique(
     model: BaseChatModel,
-    prompt: str,
     spec: Spec,
     scene_graph: dict[str, Any],
     contact_sheet: Path,
 ) -> Critique:
     """Score the rendered contact sheet against the spec and scene graph."""
     image_b64 = base64.b64encode(contact_sheet.read_bytes()).decode("ascii")
-    summary = (
-        f"Prompt: {prompt}\n\n"
-        f"Spec:\n{spec.model_dump_json(indent=2)}\n\n"
-        f"Scene graph:\n{json.dumps(scene_graph, indent=2)}"
-    )
+    summary = f"Spec:\n{spec.model_dump_json(indent=2)}\n\nScene graph:\n{json.dumps(scene_graph, indent=2)}"
     messages = [
         SystemMessage(prompts.CRITIC),
         HumanMessage(

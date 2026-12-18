@@ -94,15 +94,16 @@ def build_graph(
     async def capture(state: BuildState) -> Update:
         iteration = state["iteration"]
         try:
-            saved = await blender.call("save_blend", {"path": str(folder.scene(iteration))})
-            if is_tool_error(saved):
-                return _failed(f"capture failed (save_blend): {saved['error']} ({saved.get('hint', '')})")
-            rendered = await blender.render_views(folder.contact_sheet(iteration))
-            if is_tool_error(rendered):
-                return _failed(f"capture failed (render_views): {rendered['error']} ({rendered.get('hint', '')})")
-            scene_graph = await blender.call("list_scene")
-            if is_tool_error(scene_graph):
-                return _failed(f"capture failed (list_scene): {scene_graph['error']} ({scene_graph.get('hint', '')})")
+            scene_graph: dict[str, Any] = {}
+            for step, run in (
+                ("save_blend", lambda: blender.call("save_blend", {"path": str(folder.scene(iteration))})),
+                ("render_views", lambda: blender.render_views(folder.contact_sheet(iteration))),
+                ("list_scene", lambda: blender.call("list_scene")),
+            ):
+                result = await run()
+                if is_tool_error(result):
+                    return _failed(f"capture failed ({step}): {result['error']} ({result.get('hint', '')})")
+                scene_graph = result
         except BlenderFailure as exc:
             return _failed(str(exc))
         folder.write_json(folder.scene_graph(iteration), scene_graph)
@@ -111,13 +112,7 @@ def build_graph(
     async def critic(state: BuildState) -> Update:
         iteration = state["iteration"]
         try:
-            result = await critique(
-                critic_model,
-                state["prompt"],
-                _spec(state),
-                _scene_graph(state),
-                folder.contact_sheet(iteration),
-            )
+            result = await critique(critic_model, _spec(state), _scene_graph(state), folder.contact_sheet(iteration))
         except CriticFailed as exc:
             return _failed(f"critic returned no valid critique: {exc}")
         folder.write_json(folder.critique(iteration), result.model_dump())

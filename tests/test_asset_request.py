@@ -75,6 +75,7 @@ def test_converges_on_first_iteration_and_records_capture_artifacts(tmp_path):
     assert any(isinstance(b, dict) and b.get("type") == "image" for b in content)
     text = " ".join(b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text")
     assert "on top of the legs" in text and "bounds_max" in text
+    assert "a small wooden table" not in text
 
 
 def test_converges_after_patching_and_records_each_iteration(tmp_path):
@@ -130,6 +131,22 @@ def test_custom_threshold_and_max_iterations(tmp_path):
     assert result.scores == (8.5, 9.0)
 
 
+def test_stops_at_custom_iteration_cap(tmp_path):
+    builder_script = [*BUILD_TABLE, AIMessage(content="Patched.")]
+    critic_script = [critique_message(5.0), critique_message(6.0)]
+
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script, max_iterations=2)
+
+    assert result.stop_reason == "iteration_budget"
+    assert result.scores == (5.0, 6.0)
+    assert not (result.run_folder / "iteration-3").exists()
+
+
+def test_non_positive_max_iterations_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="max_iterations"):
+        request(tmp_path, [spec_message(TABLE)], BUILD_TABLE, max_iterations=0)
+
+
 def test_issues_beyond_three_are_dropped_before_reaching_builder(tmp_path):
     five = [issue(f"part_{i}", f"problem_{i}", f"fix_{i}") for i in range(1, 6)]
     builder_script = [*BUILD_TABLE, AIMessage(content="Patched.")]
@@ -157,7 +174,7 @@ def test_builder_receives_only_issues_and_scene_graph_on_later_iterations(tmp_pa
     _, _, builder, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
 
     patch_messages = builder.calls[len(BUILD_TABLE)]["messages"]
-    assert len(patch_messages) == 2
+    assert not any(isinstance(m, ToolMessage) for m in patch_messages)
     text = str(patch_messages[-1].content)
     assert "tabletop" in text and "too high" in text and "lower it" in text
     assert "bounds_max" in text

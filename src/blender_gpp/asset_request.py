@@ -25,6 +25,10 @@ class Settings:
     max_iterations: int = 6
     threshold: float = 8.0
 
+    def __post_init__(self) -> None:
+        if self.max_iterations < 1:
+            raise ValueError(f"max_iterations must be at least 1, got {self.max_iterations}")
+
 
 @dataclass(frozen=True)
 class RoleModels:
@@ -73,8 +77,8 @@ async def request_asset(
                 settings.max_iterations,
                 settings.threshold,
             )
-            # Each iteration runs up to 4 nodes (builder, capture, critic, router) plus setup/export.
-            state = BuildState(**await graph.ainvoke(state, config={"recursion_limit": settings.max_iterations * 5 + 10}))
+            # 4 nodes per iteration (builder, capture, critic, router), plus setup/export.
+            state = BuildState(**await graph.ainvoke(state, config={"recursion_limit": settings.max_iterations * 4 + 10}))
     except BlenderFailure as exc:
         state["stop_reason"], state["error"] = "failed", str(exc)
     except Exception as exc:
