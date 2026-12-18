@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from fakes import ScriptedChatModel, critique_message, issue, part, spec_message, tool_calls
+from fakes import ScriptedChatModel, critique_message, issue, part, spec_message, tool_calls, with_usage
 from langchain_core.messages import AIMessage, ToolMessage
 from mcp import StdioServerParameters
 
@@ -13,6 +13,7 @@ from blender_gpp import scene
 from blender_gpp.asset_request import RoleModels, Settings, request_asset
 from blender_gpp.blender import BlenderServer
 from blender_gpp.server import mcp
+from blender_gpp.spend import ModelPrice
 
 BUILDER_TOOLS = {"add_primitive", "transform", "duplicate", "delete", "set_material", "add_modifier", "list_scene"}
 
@@ -37,11 +38,13 @@ def request(
     builder_script: list[AIMessage],
     critic_script: list[AIMessage] | None = None,
     blender: BlenderServer = mcp,
+    model_names: tuple[str, str, str] = ("scripted", "scripted", "scripted"),
     **settings,
 ):
-    planner = ScriptedChatModel(script=planner_script)
-    builder = ScriptedChatModel(script=builder_script)
-    critic = ScriptedChatModel(script=[critique_message(8.0)] if critic_script is None else critic_script)
+    planner_name, builder_name, critic_name = model_names
+    planner = ScriptedChatModel(script=planner_script, model_name=planner_name)
+    builder = ScriptedChatModel(script=builder_script, model_name=builder_name)
+    critic = ScriptedChatModel(script=[critique_message(8.0)] if critic_script is None else critic_script, model_name=critic_name)
     result = asyncio.run(
         request_asset(
             "a small wooden table",
@@ -394,6 +397,153 @@ def test_cli_prints_best_and_last_score_when_they_differ(tmp_path, monkeypatch, 
     assert "6 (best, iter 1; last 6)" in capsys.readouterr().out
 
 
+def test_cli_accepts_max_spend_and_prints_total_spend(tmp_path, monkeypatch, capsys):
+    from blender_gpp import cli
+    from blender_gpp.asset_request import RunResult
+
+    seen_settings: list[Settings] = []
+    monkeypatch.setattr(cli, "load_dotenv", lambda: False)
+    monkeypatch.setattr(cli, "load_role_models", lambda *a: None)
+
+    async def fake_request(prompt, settings, models, server):
+        seen_settings.append(settings)
+        return RunResult(
+            run_folder=tmp_path / "run",
+            stop_reason="spend_budget",
+            asset_path=tmp_path / "run" / "asset.glb",
+            tool_calls=2,
+            tool_errors=0,
+            scores=(7.0,),
+            best_iteration=1,
+            best_score=7.0,
+            spend=0.1234,
+        )
+
+    monkeypatch.setattr(cli, "request_asset", fake_request)
+    assert cli.main(["a table", "--max-spend", "1.25"]) == 0
+    assert seen_settings[0].max_spend == 1.25
+    assert "spend:       $0.1234" in capsys.readouterr().out
+
+
+def test_spend_accumulates_across_roles_and_reports_in_summary(tmp_path, monkeypatch):
+    monkeypatch.delenv("LANGSMITH_TRACING", raising=False)
+    monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
+    prices = {
+        "planner-m": ModelPrice(10.0, 20.0),
+        "builder-m": ModelPrice(2.0, 4.0),
+        "critic-m": ModelPrice(5.0, 15.0),
+    }
+    # Planner (2 calls: retry + valid): (1000+2000)*10 + (500+1000)*20 = 30k + 30k = 60k / 1M = 0.06
+    planner_script = [
+        with_usage(spec_message([part("leg"), part("leg")]), 1_000, 500),
+        with_usage(spec_message(TABLE), 2_000, 1_000),
+    ]
+    # Builder (3 calls): (10_000+5_000+5_000)*2 + (2_500+0+2_500)*4 = 40k + 20k = 60k / 1M = 0.06
+    builder_script = [
+        with_usage(BUILD_TABLE[0], 10_000, 2_500),
+        with_usage(BUILD_TABLE[1], 5_000, 0),
+        with_usage(BUILD_TABLE[2], 5_000, 2_500),
+    ]
+    # Critic (1 call): 4_000*5 + 1_000*15 = 20k + 15k = 35k / 1M = 0.035
+    critic_script = [with_usage(critique_message(8.0), 4_000, 1_000)]
+
+    result, _, _, _ = request(
+        tmp_path,
+        planner_script,
+        builder_script,
+        critic_script,
+        model_names=("planner-m", "builder-m", "critic-m"),
+        prices=prices,
+    )
+
+    assert result.stop_reason == "converged"
+    assert result.spend == pytest.approx(0.155)
+    summary = json.loads((result.run_folder / "summary.json").read_text())
+    assert summary["spend"] == pytest.approx(0.155)
+
+
+def test_stops_at_spend_cap_before_next_iteration_and_exports_best_version(tmp_path):
+    prices = {"scripted": ModelPrice(1.0, 0.0)}  # $1 per 1M input tokens
+    # Iter 1: planner 0.10 + builder 0.10 + critic 0.05 = 0.25 (< 0.50 default cap)
+    # Iter 2: builder 0.15 + critic 0.10 = 0.25 -> total 0.50 (== 0.50 default cap)
+    builder_script = [
+        with_usage(BUILD_TABLE[0], 100_000, 0),
+        BUILD_TABLE[1],
+        BUILD_TABLE[2],
+        # Iteration 2 adds a worse blob and crosses default $0.50 cap
+        with_usage(tool_calls(("add_primitive", {"kind": "cube", "name": "worse", "size": [1, 1, 1]})), 150_000, 0),
+        AIMessage(content="Added worse."),
+    ]
+    critic_script = [
+        with_usage(critique_message(7.0, [issue("tabletop", "low", "raise")]), 50_000, 0),
+        with_usage(critique_message(5.0), 100_000, 0),
+    ]
+
+    result, _, builder, critic = request(
+        tmp_path,
+        [with_usage(spec_message(TABLE), 100_000, 0)],
+        builder_script,
+        critic_script,
+        prices=prices,
+    )
+
+    assert result.stop_reason == "spend_budget"
+    assert result.spend == pytest.approx(0.50)
+    assert result.scores == (7.0, 5.0)
+    assert (result.best_iteration, result.best_score) == (1, 7.0)
+    assert len(critic.calls) == 2
+    assert len(builder.calls) == 5
+    assert not (result.run_folder / "iteration-3").exists()
+    assert result.asset_path is not None and glb_node_names(result.asset_path) == {"leg", "tabletop"}
+    summary = json.loads((result.run_folder / "summary.json").read_text())
+    assert summary["stop_reason"] == "spend_budget"
+    assert summary["spend"] == pytest.approx(0.50)
+
+
+def test_stops_before_first_iteration_when_planner_hits_spend_cap(tmp_path):
+    prices = {"scripted": ModelPrice(1.0, 0.0)}
+    result, planner, builder, critic = request(
+        tmp_path,
+        [with_usage(spec_message(TABLE), 500_000, 0)],
+        [],
+        [],
+        max_spend=0.25,
+        prices=prices,
+    )
+
+    assert result.stop_reason == "spend_budget"
+    assert result.asset_path is None
+    assert result.scores == ()
+    assert result.spend == pytest.approx(0.50)
+    assert len(planner.calls) == 1
+    assert not builder.calls
+    assert not critic.calls
+    assert (result.run_folder / "spec.json").is_file()
+    assert not (result.run_folder / "iteration-1").exists()
+    summary = json.loads((result.run_folder / "summary.json").read_text())
+    assert (summary["stop_reason"], summary["asset_path"]) == ("spend_budget", None)
+    assert summary["spend"] == pytest.approx(0.50)
+
+
+def test_spend_config_validation_and_provider_prefix_lookup(tmp_path):
+    with pytest.raises(ValueError, match="max_spend"):
+        Settings(max_spend=-0.01)
+    with pytest.raises(ValueError, match="non-negative"):
+        ModelPrice(-1.0, 0.0)
+
+    # Provider-prefixed key matches bare model name; unknown model contributes 0.0
+    prices = {"anthropic:claude-sonnet-5-5": ModelPrice(10.0, 0.0)}
+    result, _, _, _ = request(
+        tmp_path,
+        [with_usage(spec_message(TABLE), 10_000, 0)],
+        [with_usage(BUILD_TABLE[0], 10_000, 0), *BUILD_TABLE[1:]],
+        [with_usage(critique_message(8.0), 10_000, 0)],
+        model_names=("claude-sonnet-5-5", "unknown-local", "anthropic:claude-sonnet-5-5"),
+        prices=prices,
+    )
+    assert result.spend == pytest.approx(0.20)
+
+
 def test_single_iteration_builds_and_exports_the_asset(tmp_path):
     result, _, _, _ = request(tmp_path, [spec_message(TABLE)], BUILD_TABLE)
 
@@ -425,6 +575,7 @@ def test_run_folder_records_spec_tool_calls_asset_and_summary(tmp_path):
         "best_score": 8.0,
         "tool_calls": 3,
         "tool_errors": 0,
+        "spend": 0.0,
         "error": None,
     }
     assert (result.tool_calls, result.tool_errors) == (3, 0)
