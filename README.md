@@ -137,6 +137,7 @@ src/blender_gpp/
   planner.py        Spec as structured output, retried once with the rejection reason
   builder.py        Tool-calling builder bound to the modeling tools, builds or patches
   critic.py         Vision critic returning rubric scores, overall score, and up to 3 issues
+  spend.py          Token-based spend calculation and price table lookup
   blender.py        MCP client side: Blender tools adapted to LangChain tools
   cli.py            The blender-gpp command
 tests/              Tool-layer tests, and build-loop tests with scripted fake models

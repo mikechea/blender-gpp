@@ -1,8 +1,8 @@
 """The build loop graph: prepare scene, planner, builder, capture, critic, router, restore, export.
 
 Every node is async so tool calls stay on the event loop that owns the Blender
-connection. A failure sets stop_reason="failed"; the router sets stop_reason to
-converge, plateau, or stop at the iteration budget, or sends a dropped score
+connection. A failure sets stop_reason="failed"; the router sets stop_reason for
+converged, plateau, iteration_budget, or spend_budget, or sends a dropped score
 through restore to reload the best version. Export loads the best version before
 writing the asset whenever one exists.
 """
@@ -36,6 +36,7 @@ class BuildState(TypedDict):
     reverted: bool
     best_score: NotRequired[float]
     best_iteration: NotRequired[int]
+    best_critique: NotRequired[Critique]
     spec: NotRequired[Spec]
     scene_graph: NotRequired[dict[str, Any]]
     last_critique: NotRequired[Critique]
@@ -92,11 +93,11 @@ def build_graph(
             if iteration == 1:
                 await build(builder_model, tools, state["prompt"], _spec(state), max_tool_calls, calls, record)
             else:
-                last = _critique(state)
+                target = _best_critique(state) if state["reverted"] else _critique(state)
                 await patch(
                     builder_model,
                     tools,
-                    last.issues,
+                    target.issues,
                     _scene_graph(state),
                     max_tool_calls,
                     calls,
@@ -153,6 +154,7 @@ def build_graph(
             best_iteration = iteration
             update["best_score"] = score
             update["best_iteration"] = best_iteration
+            update["best_critique"] = _critique(state)
         else:
             best_iteration = _best_iteration(state)
         if score >= threshold:
@@ -165,14 +167,19 @@ def build_graph(
             return update | {"stop_reason": "spend_budget"}
         return update | {"reverted": dropped}
 
+    async def load_best(iteration: int, label: str) -> tuple[dict[str, Any] | None, str | None]:
+        loaded = await blender.call("load_blend", {"path": str(folder.scene(iteration))})
+        if is_tool_error(loaded):
+            return None, f"{label}: {loaded['error']} ({loaded.get('hint', '')})"
+        return loaded, None
+
     async def restore(state: BuildState) -> Update:
-        best = _best_iteration(state)
         try:
-            loaded = await blender.call("load_blend", {"path": str(folder.scene(best))})
+            loaded, error = await load_best(_best_iteration(state), "restore failed")
         except BlenderFailure as exc:
             return _failed(str(exc))
-        if is_tool_error(loaded):
-            return _failed(f"restore failed: {loaded['error']} ({loaded.get('hint', '')})")
+        if error is not None:
+            return _failed(error)
         return {"scene_graph": loaded}
 
     async def export(state: BuildState) -> Update:
@@ -184,14 +191,14 @@ def build_graph(
         try:
             best = state.get("best_iteration")
             if best is not None:
-                loaded = await blender.call("load_blend", {"path": str(folder.scene(best))})
-                if is_tool_error(loaded):
-                    return on_error(f"export failed (load_blend): {loaded['error']} ({loaded.get('hint', '')})")
+                _, error = await load_best(best, "export failed (load_blend)")
+                if error is not None:
+                    return on_error(error)
             result = await blender.call("export_glb", {"path": str(folder.asset)})
         except BlenderFailure as exc:
             return on_error(str(exc))
         if is_tool_error(result):
-            return on_error(f"export failed: {result['error']} ({result['hint']})")
+            return on_error(f"export failed: {result['error']} ({result.get('hint', '')})")
         return {"asset_path": folder.asset}
 
     def unless_stopped(next_node: str, *, export_on_best: bool = False):
@@ -248,11 +255,17 @@ def _scene_graph(state: BuildState) -> dict[str, Any]:
 
 def _critique(state: BuildState) -> Critique:
     if "last_critique" not in state:
-        raise RuntimeError("builder patch ran before the critic produced a critique")
+        raise RuntimeError("node ran before the critic produced a critique")
     return state["last_critique"]
+
+
+def _best_critique(state: BuildState) -> Critique:
+    if "best_critique" not in state:
+        raise RuntimeError("node ran before a best critique was recorded")
+    return state["best_critique"]
 
 
 def _best_iteration(state: BuildState) -> int:
     if "best_iteration" not in state:
-        raise RuntimeError("restore ran before a best iteration was recorded")
+        raise RuntimeError("node ran before a best iteration was recorded")
     return state["best_iteration"]

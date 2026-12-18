@@ -214,6 +214,8 @@ def test_reverts_to_best_version_on_score_drop_and_tells_builder(tmp_path):
     assert "revert" not in iter2_prompt.lower()
     assert "revert" in iter3_prompt.lower()
     assert "bad_part" not in iter3_prompt
+    assert "too low" in iter3_prompt and "raise it" in iter3_prompt
+    assert "too high" not in iter3_prompt and "lower it" not in iter3_prompt
     assert "revert" not in iter4_prompt.lower()
     it3_scene = json.loads((result.run_folder / "iteration-3" / "scene.json").read_text())
     by_name = {p["name"]: p for p in it3_scene["parts"]}
@@ -627,17 +629,66 @@ def test_non_positive_max_spend_is_rejected(tmp_path, bad_spend):
         request(tmp_path, [spec_message(TABLE)], BUILD_TABLE, max_spend=bad_spend)
 
 
-def test_default_price_table_and_unknown_model_spend(tmp_path):
+def test_exports_best_version_when_stopped_on_spend_budget(tmp_path):
+    # $10/M input: iter 1 costs $0.02 (score 7.0), iter 2 costs $0.03 (score 4.0) -> $0.05 == max_spend
+    prices = {"scripted": ModelPrice(input_per_million=10.0, output_per_million=0.0)}
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("add_primitive", {"kind": "cube", "name": "bad_part", "size": [0.2, 0.2, 0.2]})),
+        AIMessage(content="Added bad part."),
+    ]
+    critic_script = [
+        with_usage(critique_message(7.0), 2000, 0),
+        with_usage(critique_message(4.0), 3000, 0),
+    ]
+
+    result, _, _, _ = request(
+        tmp_path, [spec_message(TABLE)], builder_script, critic_script, max_spend=0.05, price_table=prices
+    )
+
+    assert result.stop_reason == "spend_budget"
+    assert (result.best_iteration, result.best_score) == (1, 7.0)
+    assert result.asset_path is not None
+    assert _glb_node_names(result.asset_path) == {"leg", "tabletop"}
+
+
+def test_default_price_table_and_unknown_model_spend(tmp_path, caplog):
     # claude-sonnet-5-5 default: $3/M input, $15/M output -> 1000 in ($0.003) + 1000 out ($0.015) = $0.018
-    # unknown model (builder, critic with default _llm_type "scripted") -> $0.0
+    # unknown model (builder, critic with default _llm_type "scripted") -> $0.0, warned once per model name
     planner = ScriptedChatModel(script=[with_usage(spec_message(TABLE), 1000, 1000)], model_name="claude-sonnet-5-5")
-    builder = ScriptedChatModel(script=[with_usage(BUILD_TABLE[0], 5000, 5000), *BUILD_TABLE[1:]])
+    builder = ScriptedChatModel(
+        script=[with_usage(BUILD_TABLE[0], 5000, 5000), with_usage(BUILD_TABLE[1], 1000, 1000), BUILD_TABLE[2]]
+    )
     critic = ScriptedChatModel(script=[with_usage(critique_message(8.0), 5000, 5000)], model_name="unknown:other-model")
+
+    with caplog.at_level("WARNING", logger="blender_gpp.spend"):
+        result = asyncio.run(
+            request_asset(
+                "a small wooden table",
+                Settings(run_root=tmp_path),
+                RoleModels(planner=planner, builder=builder, critic=critic),
+                mcp,
+            )
+        )
+
+    assert result.stop_reason == "converged"
+    assert result.spend == pytest.approx(0.018)
+    warnings = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert sum("scripted" in msg for msg in warnings) == 1
+    assert sum("unknown:other-model" in msg for msg in warnings) == 1
+    assert not any("claude-sonnet-5-5" in msg for msg in warnings)
+
+
+def test_prefixed_price_table_key_matches_bare_model_name(tmp_path):
+    prices = {"anthropic:claude-sonnet-5-5": ModelPrice(input_per_million=3.0, output_per_million=15.0)}
+    planner = ScriptedChatModel(script=[with_usage(spec_message(TABLE), 1000, 1000)], model_name="claude-sonnet-5-5")
+    builder = ScriptedChatModel(script=BUILD_TABLE)
+    critic = ScriptedChatModel(script=[critique_message(8.0)])
 
     result = asyncio.run(
         request_asset(
             "a small wooden table",
-            Settings(run_root=tmp_path),
+            Settings(run_root=tmp_path, price_table=prices),
             RoleModels(planner=planner, builder=builder, critic=critic),
             mcp,
         )
@@ -674,3 +725,28 @@ def test_cli_accepts_max_spend_and_prints_spend(tmp_path, monkeypatch, capsys):
     assert captured["settings"].max_spend == 0.25
     out = capsys.readouterr().out
     assert "spend:" in out and "$0.0180" in out
+
+
+def test_cli_prints_best_and_last_score_when_they_differ(tmp_path, monkeypatch, capsys):
+    from blender_gpp import cli
+
+    async def fake_request(prompt, settings, models, blender):
+        return await request_asset(
+            prompt,
+            settings,
+            RoleModels(
+                planner=ScriptedChatModel(script=[spec_message(TABLE)]),
+                builder=ScriptedChatModel(script=[*BUILD_TABLE, AIMessage(content="Patched.")]),
+                critic=ScriptedChatModel(script=[critique_message(7.0), critique_message(4.0)]),
+            ),
+            mcp,
+        )
+
+    monkeypatch.setattr(cli, "load_role_models", lambda *_: None)
+    monkeypatch.setattr(cli, "request_asset", fake_request)
+
+    exit_code = cli.main(["a small wooden table", "--run-root", str(tmp_path), "--max-iterations", "2"])
+
+    assert exit_code == 0
+    out = capsys.readouterr().out
+    assert "score:       7 (best, iter 1; last 4)" in out
