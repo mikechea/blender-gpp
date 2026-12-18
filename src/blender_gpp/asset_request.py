@@ -7,7 +7,7 @@ scripted fakes and the in-process server.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from blender_gpp.blender import BlenderFailure, BlenderServer, connect, describe, root_exception
 from blender_gpp.build_loop import BuildState, StopReason, build_graph, initial_state
 from blender_gpp.run_folder import RunFolder
+from blender_gpp.spend import PriceTable, SpendTracker, default_price_table
 
 
 @dataclass(frozen=True)
@@ -23,11 +24,15 @@ class Settings:
     run_root: Path = Path("runs")
     max_tool_calls: int = 60
     max_iterations: int = 6
+    max_spend: float = 0.50
     threshold: float = 8.0
+    price_table: PriceTable = field(default_factory=default_price_table)
 
     def __post_init__(self) -> None:
         if self.max_iterations < 1:
             raise ValueError(f"max_iterations must be at least 1, got {self.max_iterations}")
+        if self.max_spend <= 0:
+            raise ValueError(f"max_spend must be positive, got {self.max_spend}")
 
 
 @dataclass(frozen=True)
@@ -45,6 +50,7 @@ class RunResult:
     tool_calls: int
     tool_errors: int
     scores: tuple[float, ...] = ()
+    spend: float = 0.0
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +59,7 @@ class RunResult:
             "stop_reason": self.stop_reason,
             "asset_path": str(self.asset_path) if self.asset_path else None,
             "scores": list(self.scores),
+            "spend": self.spend,
             "tool_calls": self.tool_calls,
             "tool_errors": self.tool_errors,
             "error": self.error,
@@ -64,6 +71,7 @@ async def request_asset(
 ) -> RunResult:
     folder = RunFolder.create(settings.run_root, prompt)
     state = initial_state(prompt)
+    tracker = SpendTracker(settings.price_table)
     unexpected: BaseException | None = None
     try:
         async with connect(blender, folder.server_log) as session:
@@ -75,7 +83,9 @@ async def request_asset(
                 folder,
                 settings.max_tool_calls,
                 settings.max_iterations,
+                settings.max_spend,
                 settings.threshold,
+                tracker,
             )
             # 4 nodes per iteration (builder, capture, critic, router), plus setup/export.
             state = BuildState(**await graph.ainvoke(state, config={"recursion_limit": settings.max_iterations * 4 + 10}))
@@ -91,6 +101,7 @@ async def request_asset(
         tool_calls=state["tool_calls"],
         tool_errors=state["tool_errors"],
         scores=tuple(state["scores"]),
+        spend=tracker.total,
         error=state.get("error"),
     )
     folder.write_json(folder.summary, {"prompt": prompt, **result.to_dict()})

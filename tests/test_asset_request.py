@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from fakes import ScriptedChatModel, critique_message, issue, part, spec_message, tool_calls
+from fakes import ScriptedChatModel, critique_message, issue, part, spec_message, tool_calls, with_usage
 from langchain_core.messages import AIMessage, ToolMessage
 from mcp import StdioServerParameters
 
@@ -12,6 +12,7 @@ from blender_gpp import scene
 from blender_gpp.asset_request import RoleModels, Settings, request_asset
 from blender_gpp.blender import BlenderServer
 from blender_gpp.server import mcp
+from blender_gpp.spend import ModelPrice
 
 BUILDER_TOOLS = {"add_primitive", "transform", "duplicate", "delete", "set_material", "add_modifier", "list_scene"}
 
@@ -235,6 +236,7 @@ def test_run_folder_records_spec_tool_calls_asset_and_summary(tmp_path):
         "stop_reason": "converged",
         "asset_path": str(folder / "asset.glb"),
         "scores": [8.0],
+        "spend": 0.0,
         "tool_calls": 3,
         "tool_errors": 0,
         "error": None,
@@ -354,3 +356,165 @@ def test_blender_server_that_never_starts_fails_the_run(tmp_path):
     assert result.stop_reason == "failed" and result.error
     assert not planner.calls
     assert json.loads((result.run_folder / "summary.json").read_text())["stop_reason"] == "failed"
+
+
+def test_spend_accumulates_across_roles_and_is_recorded_in_summary(tmp_path):
+    # $10/M input, $20/M output:
+    # planner: 1000 in ($0.01) + 500 out ($0.01) = $0.02
+    # builder: (2000 + 1000 + 500) in ($0.035) + (100 + 100 + 50) out ($0.005) = $0.04
+    # critic:  3000 in ($0.03) + 500 out ($0.01) = $0.04
+    # total:   $0.10
+    prices = {"scripted": ModelPrice(input_per_million=10.0, output_per_million=20.0)}
+    planner_script = [with_usage(spec_message(TABLE), 1000, 500)]
+    builder_script = [
+        with_usage(BUILD_TABLE[0], 2000, 100),
+        with_usage(BUILD_TABLE[1], 1000, 100),
+        with_usage(BUILD_TABLE[2], 500, 50),
+    ]
+    critic_script = [with_usage(critique_message(8.0), 3000, 500)]
+
+    result, _, _, _ = request(tmp_path, planner_script, builder_script, critic_script, price_table=prices)
+
+    assert result.stop_reason == "converged"
+    assert result.spend == pytest.approx(0.10)
+    summary = json.loads((result.run_folder / "summary.json").read_text())
+    assert summary["spend"] == pytest.approx(0.10)
+
+
+def test_failed_planner_retry_spend_is_counted(tmp_path):
+    # $10/M input, $0/M output: failed attempt 1000 in ($0.01) + valid attempt 2000 in ($0.02) = $0.03
+    prices = {"scripted": ModelPrice(input_per_million=10.0, output_per_million=0.0)}
+    planner_script = [with_usage(DUPLICATE_NAMES, 1000, 0), with_usage(spec_message(TABLE), 2000, 0)]
+
+    result, _, _, _ = request(tmp_path, planner_script, BUILD_TABLE, price_table=prices)
+
+    assert result.stop_reason == "converged"
+    assert result.spend == pytest.approx(0.03)
+
+
+def test_failed_run_still_reports_spend_from_completed_calls(tmp_path):
+    prices = {"scripted": ModelPrice(input_per_million=10.0, output_per_million=0.0)}
+    planner_script = [with_usage(DUPLICATE_NAMES, 1000, 0), with_usage(UNKNOWN_KIND, 2000, 0)]
+
+    result, _, _, _ = request(tmp_path, planner_script, BUILD_TABLE, price_table=prices)
+
+    assert result.stop_reason == "failed"
+    assert result.spend == pytest.approx(0.03)
+    assert json.loads((result.run_folder / "summary.json").read_text())["spend"] == pytest.approx(0.03)
+
+
+def test_stops_at_spend_budget_before_next_iteration_and_exports_asset(tmp_path):
+    # $10/M input: planner $0.01 + builder $0.02 + critic $0.02 = $0.05 == max_spend
+    prices = {"scripted": ModelPrice(input_per_million=10.0, output_per_million=0.0)}
+    planner_script = [with_usage(spec_message(TABLE), 1000, 0)]
+    builder_script = [
+        with_usage(BUILD_TABLE[0], 1000, 0),
+        BUILD_TABLE[1],
+        with_usage(BUILD_TABLE[2], 1000, 0),
+        AIMessage(content="Should not run."),
+    ]
+    critic_script = [with_usage(critique_message(5.0), 2000, 0), critique_message(9.0)]
+
+    result, _, builder, critic = request(
+        tmp_path, planner_script, builder_script, critic_script, max_spend=0.05, price_table=prices
+    )
+
+    assert result.stop_reason == "spend_budget"
+    assert result.spend == pytest.approx(0.05)
+    assert result.scores == (5.0,)
+    assert result.asset_path is not None and result.asset_path.read_bytes()[:4] == b"glTF"
+    assert len(builder.calls) == 3
+    assert len(critic.calls) == 1
+    assert not (result.run_folder / "iteration-2").exists()
+
+
+def test_stops_at_default_spend_budget_of_fifty_cents(tmp_path):
+    # $100/M input: 5000 in = $0.50 == default max_spend
+    prices = {"scripted": ModelPrice(input_per_million=100.0, output_per_million=0.0)}
+    planner_script = [with_usage(spec_message(TABLE), 2000, 0)]
+    critic_script = [with_usage(critique_message(5.0), 3000, 0), critique_message(9.0)]
+
+    result, _, _, critic = request(tmp_path, planner_script, BUILD_TABLE, critic_script, price_table=prices)
+
+    assert result.stop_reason == "spend_budget"
+    assert result.spend == pytest.approx(0.50)
+    assert result.asset_path is not None and result.asset_path.read_bytes()[:4] == b"glTF"
+    assert len(critic.calls) == 1
+
+
+def test_planner_reaching_spend_budget_stops_before_first_iteration(tmp_path):
+    prices = {"scripted": ModelPrice(input_per_million=10.0, output_per_million=0.0)}
+    planner_script = [with_usage(spec_message(TABLE), 5000, 0)]  # $0.05
+
+    result, _, builder, critic = request(tmp_path, planner_script, BUILD_TABLE, max_spend=0.05, price_table=prices)
+
+    assert result.stop_reason == "spend_budget"
+    assert result.asset_path is None
+    assert result.spend == pytest.approx(0.05)
+    assert not builder.calls and not critic.calls
+    assert (result.run_folder / "spec.json").is_file()
+
+
+def test_convergence_wins_when_threshold_and_spend_budget_are_both_reached(tmp_path):
+    prices = {"scripted": ModelPrice(input_per_million=10.0, output_per_million=0.0)}
+    critic_script = [with_usage(critique_message(8.0), 5000, 0)]  # $0.05
+
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], BUILD_TABLE, critic_script, max_spend=0.05, price_table=prices)
+
+    assert result.stop_reason == "converged"
+    assert result.spend == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize("bad_spend", [0, -0.5])
+def test_non_positive_max_spend_is_rejected(tmp_path, bad_spend):
+    with pytest.raises(ValueError, match="max_spend"):
+        request(tmp_path, [spec_message(TABLE)], BUILD_TABLE, max_spend=bad_spend)
+
+
+def test_default_price_table_and_unknown_model_spend(tmp_path):
+    # claude-sonnet-5-5 default: $3/M input, $15/M output -> 1000 in ($0.003) + 1000 out ($0.015) = $0.018
+    # unknown model (builder, critic with default _llm_type "scripted") -> $0.0
+    planner = ScriptedChatModel(script=[with_usage(spec_message(TABLE), 1000, 1000)], model_name="claude-sonnet-5-5")
+    builder = ScriptedChatModel(script=[with_usage(BUILD_TABLE[0], 5000, 5000), *BUILD_TABLE[1:]])
+    critic = ScriptedChatModel(script=[with_usage(critique_message(8.0), 5000, 5000)], model_name="unknown:other-model")
+
+    result = asyncio.run(
+        request_asset(
+            "a small wooden table",
+            Settings(run_root=tmp_path),
+            RoleModels(planner=planner, builder=builder, critic=critic),
+            mcp,
+        )
+    )
+
+    assert result.stop_reason == "converged"
+    assert result.spend == pytest.approx(0.018)
+
+
+def test_cli_accepts_max_spend_and_prints_spend(tmp_path, monkeypatch, capsys):
+    from blender_gpp import cli
+
+    captured: dict[str, Settings] = {}
+
+    async def fake_request(prompt, settings, models, blender):
+        captured["settings"] = settings
+        return await request_asset(
+            prompt,
+            settings,
+            RoleModels(
+                planner=ScriptedChatModel(script=[with_usage(spec_message(TABLE), 1000, 1000)], model_name="claude-sonnet-5-5"),
+                builder=ScriptedChatModel(script=BUILD_TABLE),
+                critic=ScriptedChatModel(script=[critique_message(8.0)]),
+            ),
+            mcp,
+        )
+
+    monkeypatch.setattr(cli, "load_role_models", lambda *_: None)
+    monkeypatch.setattr(cli, "request_asset", fake_request)
+
+    exit_code = cli.main(["a small wooden table", "--run-root", str(tmp_path), "--max-spend", "0.25"])
+
+    assert exit_code == 0
+    assert captured["settings"].max_spend == 0.25
+    out = capsys.readouterr().out
+    assert "spend:" in out and "$0.0180" in out
