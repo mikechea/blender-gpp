@@ -16,6 +16,7 @@ class ScriptedChatModel(BaseChatModel):
     """
 
     script: list[AIMessage]
+    model_name: str = "scripted"
     calls: list[dict[str, Any]] = Field(default_factory=list)
 
     @property
@@ -55,3 +56,15 @@ def issue(part_name: str, problem: str = "misaligned", suggested_fix: str = "mov
 def critique_message(score: float = 8.0, issues: list[dict] | None = None, rubric: dict | None = None) -> AIMessage:
     scores = rubric or {"parts_present": score, "proportions": score, "silhouette": score, "colors": score}
     return tool_calls(("Critique", {"rubric": scores, "score": score, "issues": issues or []}))
+
+
+def with_usage(message: AIMessage, input_tokens: int, output_tokens: int) -> AIMessage:
+    return message.model_copy(
+        update={
+            "usage_metadata": {
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "total_tokens": input_tokens + output_tokens,
+            }
+        }
+    )

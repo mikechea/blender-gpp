@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from blender_gpp import prompts
@@ -45,6 +46,7 @@ async def critique(
     spec: Spec,
     scene_graph: dict[str, Any],
     contact_sheet: Path,
+    on_response: Callable[[AIMessage], None] | None = None,
 ) -> Critique:
     """Score the rendered contact sheet against the spec and scene graph."""
     image_b64 = base64.b64encode(contact_sheet.read_bytes()).decode("ascii")
@@ -60,6 +62,8 @@ async def critique(
     ]
     structured = model.with_structured_output(Critique, include_raw=True, method="json_schema")
     output = cast(dict[str, Any], await structured.ainvoke(messages))
+    if on_response is not None and isinstance(output.get("raw"), AIMessage):
+        on_response(output["raw"])
     if not isinstance(output["parsed"], Critique):
         error = output["parsing_error"]
         raise CriticFailed(str(error) if error else "no critique was returned")
