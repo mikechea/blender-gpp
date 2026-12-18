@@ -18,6 +18,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-root", type=Path, default=Settings.run_root, help="where run folders go")
     parser.add_argument("--max-tool-calls", type=int, default=Settings.max_tool_calls, help="builder tool calls per iteration")
     parser.add_argument("--max-iterations", type=int, default=Settings.max_iterations, help="maximum critique-and-patch iterations")
+    parser.add_argument("--max-spend", type=float, default=Settings.max_spend, help="maximum spend in USD before stopping")
     parser.add_argument("--threshold", type=float, default=Settings.threshold, help="critic score required to converge")
     parser.add_argument("--planner-model", default=DEFAULT_MODEL, help="provider:model")
     parser.add_argument("--builder-model", default=DEFAULT_MODEL, help="provider:model")
@@ -30,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
         run_root=args.run_root,
         max_tool_calls=args.max_tool_calls,
         max_iterations=args.max_iterations,
+        max_spend=args.max_spend,
         threshold=args.threshold,
     )
     server = StdioServerParameters(command=sys.executable, args=["-m", "blender_gpp.server"])
@@ -39,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"run folder:  {result.run_folder}")
     print(f"stop reason: {result.stop_reason}")
     print(f"score:       {final_score}")
+    print(f"spend:       ${result.spend:.4f}")
     print(f"asset:       {result.asset_path or '-'}")
     print(f"tool calls:  {result.tool_calls} ({result.tool_errors} errors)")
     if result.error:

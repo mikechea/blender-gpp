@@ -21,6 +21,7 @@ from blender_gpp.critic import CriticFailed, Critique, critique
 from blender_gpp.planner import PlannerFailed, plan
 from blender_gpp.run_folder import RunFolder
 from blender_gpp.spec import Spec
+from blender_gpp.spend import SpendTracker
 
 StopReason = Literal["converged", "plateau", "iteration_budget", "spend_budget", "failed"]
 
@@ -30,6 +31,7 @@ class BuildState(TypedDict):
     iteration: int
     tool_calls: int
     tool_errors: int
+    spend: float
     scores: list[float]
     reverted: bool
     best_score: NotRequired[float]
@@ -46,7 +48,7 @@ Update = dict[str, Any]
 
 
 def initial_state(prompt: str) -> BuildState:
-    return {"prompt": prompt, "iteration": 0, "tool_calls": 0, "tool_errors": 0, "scores": [], "reverted": False}
+    return {"prompt": prompt, "iteration": 0, "tool_calls": 0, "tool_errors": 0, "spend": 0.0, "scores": [], "reverted": False}
 
 
 def build_graph(
@@ -57,8 +59,10 @@ def build_graph(
     folder: RunFolder,
     max_tool_calls: int,
     max_iterations: int,
+    max_spend: float,
     threshold: float,
     plateau_patience: int,
+    tracker: SpendTracker,
 ):
     async def prepare_scene(state: BuildState) -> Update:
         try:
@@ -69,20 +73,24 @@ def build_graph(
 
     async def planner(state: BuildState) -> Update:
         try:
-            spec = await plan(planner_model, state["prompt"])
+            spec = await plan(planner_model, state["prompt"], tracker.recorder(planner_model))
         except PlannerFailed as exc:
-            return _failed(f"planner returned no valid spec: {exc}")
+            return _failed(f"planner returned no valid spec: {exc}") | {"spend": tracker.total}
         folder.write_json(folder.spec, spec.model_dump())
-        return {"spec": spec}
+        update: Update = {"spec": spec, "spend": tracker.total}
+        if tracker.total >= max_spend:
+            update["stop_reason"] = "spend_budget"
+        return update
 
     async def builder(state: BuildState) -> Update:
         iteration = state["iteration"] + 1
         calls: list[dict[str, Any]] = []
         update: Update = {"iteration": iteration}
+        record = tracker.recorder(builder_model)
         try:
             tools = await blender.tools(BUILDER_TOOLS)
             if iteration == 1:
-                await build(builder_model, tools, state["prompt"], _spec(state), max_tool_calls, calls)
+                await build(builder_model, tools, state["prompt"], _spec(state), max_tool_calls, calls, record)
             else:
                 last = _critique(state)
                 await patch(
@@ -92,6 +100,7 @@ def build_graph(
                     _scene_graph(state),
                     max_tool_calls,
                     calls,
+                    record,
                     reverted=state["reverted"],
                 )
         except BlenderFailure as exc:
@@ -102,6 +111,7 @@ def build_graph(
         return update | {
             "tool_calls": state["tool_calls"] + len(calls),
             "tool_errors": state["tool_errors"] + errors,
+            "spend": tracker.total,
         }
 
     async def capture(state: BuildState) -> Update:
@@ -125,11 +135,13 @@ def build_graph(
     async def critic(state: BuildState) -> Update:
         iteration = state["iteration"]
         try:
-            result = await critique(critic_model, _spec(state), _scene_graph(state), folder.contact_sheet(iteration))
+            result = await critique(
+                critic_model, _spec(state), _scene_graph(state), folder.contact_sheet(iteration), tracker.recorder(critic_model)
+            )
         except CriticFailed as exc:
-            return _failed(f"critic returned no valid critique: {exc}")
+            return _failed(f"critic returned no valid critique: {exc}") | {"spend": tracker.total}
         folder.write_json(folder.critique(iteration), result.model_dump())
-        return {"last_critique": result, "scores": [*state["scores"], result.score]}
+        return {"last_critique": result, "scores": [*state["scores"], result.score], "spend": tracker.total}
 
     async def router(state: BuildState) -> Update:
         score = state["scores"][-1]
@@ -149,6 +161,8 @@ def build_graph(
             return update | {"stop_reason": "plateau"}
         if iteration >= max_iterations:
             return update | {"stop_reason": "iteration_budget"}
+        if state["spend"] >= max_spend:
+            return update | {"stop_reason": "spend_budget"}
         return update | {"reverted": dropped}
 
     async def restore(state: BuildState) -> Update:
