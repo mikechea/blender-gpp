@@ -52,6 +52,18 @@ class RunFolder:
     def tool_calls(self, iteration: int) -> Path:
         return self.iteration(iteration) / "tool_calls.json"
 
+    def scene(self, iteration: int) -> Path:
+        return self.iteration(iteration) / "scene.blend"
+
+    def contact_sheet(self, iteration: int) -> Path:
+        return self.iteration(iteration) / "contact_sheet.png"
+
+    def scene_graph(self, iteration: int) -> Path:
+        return self.iteration(iteration) / "scene.json"
+
+    def critique(self, iteration: int) -> Path:
+        return self.iteration(iteration) / "critique.json"
+
     @staticmethod
     def write_json(path: Path, data: Any) -> None:
         path.write_text(json.dumps(data, indent=2) + "\n")

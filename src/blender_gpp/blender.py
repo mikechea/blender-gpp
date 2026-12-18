@@ -31,14 +31,20 @@ class Blender:
 
     async def call(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         """Call a tool. Tool errors come back as {"error", "hint"}; only a broken connection raises."""
+        return _parse_result(await self._invoke(name, arguments or {}))
+
+    async def render_views(self, save_path: Path) -> dict[str, Any]:
+        """Render the 2x2 contact sheet to save_path; returns {"error", "hint"} on tool error."""
+        result = await self._invoke("render_views", {"save_path": str(save_path)})
+        if not result.is_error and any(c.type == "image" for c in result.content):
+            return {"path": str(save_path)}
+        return _parse_result(result)
+
+    async def _invoke(self, name: str, arguments: dict[str, Any]):
         try:
-            result = await self._client.call_tool(name, arguments or {})
+            return await self._client.call_tool(name, arguments)
         except Exception as exc:
             raise BlenderFailure(f"{name}: {describe(exc)}") from exc
-        text = "\n".join(c.text for c in result.content if c.type == "text")
-        if result.is_error:
-            return {"error": text, "hint": "check the arguments against the tool's schema"}
-        return json.loads(text)
 
     async def tools(self, names: Iterable[str]) -> list[StructuredTool]:
         """The named server tools as LangChain tools, in the server's order."""
@@ -69,6 +75,13 @@ async def connect(server: BlenderServer, server_log: Path) -> AsyncIterator[Blen
         except Exception as exc:
             raise BlenderFailure(f"could not connect to the Blender server: {describe(exc)}") from exc
         yield Blender(client)
+
+
+def _parse_result(result: Any) -> dict[str, Any]:
+    text = "\n".join(c.text for c in result.content if c.type == "text")
+    if result.is_error:
+        return {"error": text, "hint": "check the arguments against the tool's schema"}
+    return json.loads(text)
 
 
 def root_exception(exc: BaseException) -> BaseException:

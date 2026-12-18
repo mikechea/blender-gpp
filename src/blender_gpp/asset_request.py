@@ -22,12 +22,19 @@ from blender_gpp.run_folder import RunFolder
 class Settings:
     run_root: Path = Path("runs")
     max_tool_calls: int = 60
+    max_iterations: int = 6
+    threshold: float = 8.0
+
+    def __post_init__(self) -> None:
+        if self.max_iterations < 1:
+            raise ValueError(f"max_iterations must be at least 1, got {self.max_iterations}")
 
 
 @dataclass(frozen=True)
 class RoleModels:
     planner: BaseChatModel
     builder: BaseChatModel
+    critic: BaseChatModel
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,7 @@ class RunResult:
     asset_path: Path | None
     tool_calls: int
     tool_errors: int
+    scores: tuple[float, ...] = ()
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,6 +52,7 @@ class RunResult:
             "run_folder": str(self.run_folder),
             "stop_reason": self.stop_reason,
             "asset_path": str(self.asset_path) if self.asset_path else None,
+            "scores": list(self.scores),
             "tool_calls": self.tool_calls,
             "tool_errors": self.tool_errors,
             "error": self.error,
@@ -58,8 +67,18 @@ async def request_asset(
     unexpected: BaseException | None = None
     try:
         async with connect(blender, folder.server_log) as session:
-            graph = build_graph(models.planner, models.builder, session, folder, settings.max_tool_calls)
-            state = BuildState(**await graph.ainvoke(state))
+            graph = build_graph(
+                models.planner,
+                models.builder,
+                models.critic,
+                session,
+                folder,
+                settings.max_tool_calls,
+                settings.max_iterations,
+                settings.threshold,
+            )
+            # 4 nodes per iteration (builder, capture, critic, router), plus setup/export.
+            state = BuildState(**await graph.ainvoke(state, config={"recursion_limit": settings.max_iterations * 4 + 10}))
     except BlenderFailure as exc:
         state["stop_reason"], state["error"] = "failed", str(exc)
     except Exception as exc:
@@ -71,6 +90,7 @@ async def request_asset(
         asset_path=state.get("asset_path"),
         tool_calls=state["tool_calls"],
         tool_errors=state["tool_errors"],
+        scores=tuple(state["scores"]),
         error=state.get("error"),
     )
     folder.write_json(folder.summary, {"prompt": prompt, **result.to_dict()})

@@ -9,6 +9,7 @@ from langchain_core.messages.tool import ToolCall
 from langchain_core.tools import StructuredTool
 
 from blender_gpp import prompts
+from blender_gpp.critic import Issue
 from blender_gpp.spec import Spec
 
 BUILDER_TOOLS = ("add_primitive", "transform", "duplicate", "delete", "set_material", "add_modifier", "list_scene")
@@ -26,6 +27,39 @@ async def build(
     max_tool_calls: int,
     calls: list[dict[str, Any]],
 ) -> None:
+    """Build the initial asset from the spec, appending each tool call as it finishes."""
+    messages: list[BaseMessage] = [
+        SystemMessage(prompts.BUILDER.format(max_tool_calls=max_tool_calls)),
+        HumanMessage(f"Prompt: {prompt}\n\nSpec:\n{spec.model_dump_json(indent=2)}"),
+    ]
+    await _run_loop(model, tools, messages, max_tool_calls, calls)
+
+
+async def patch(
+    model: BaseChatModel,
+    tools: list[StructuredTool],
+    issues: list[Issue],
+    scene_graph: dict[str, Any],
+    max_tool_calls: int,
+    calls: list[dict[str, Any]],
+) -> None:
+    """Patch the existing scene using only the critic's issues and the current scene graph."""
+    issues_json = json.dumps([item.model_dump() for item in issues], indent=2)
+    scene_json = json.dumps(scene_graph, indent=2)
+    messages: list[BaseMessage] = [
+        SystemMessage(prompts.BUILDER_PATCH.format(max_tool_calls=max_tool_calls)),
+        HumanMessage(f"Issues to fix:\n{issues_json}\n\nCurrent scene graph:\n{scene_json}"),
+    ]
+    await _run_loop(model, tools, messages, max_tool_calls, calls)
+
+
+async def _run_loop(
+    model: BaseChatModel,
+    tools: list[StructuredTool],
+    messages: list[BaseMessage],
+    max_tool_calls: int,
+    calls: list[dict[str, Any]],
+) -> None:
     """Run the builder until it stops calling tools or reaches max_tool_calls.
 
     Each tool call is appended to `calls` as it completes, so the caller keeps
@@ -33,10 +67,6 @@ async def build(
     """
     by_name = {t.name: t for t in tools}
     bound = model.bind_tools(tools)
-    messages: list[BaseMessage] = [
-        SystemMessage(prompts.BUILDER.format(max_tool_calls=max_tool_calls)),
-        HumanMessage(f"Prompt: {prompt}\n\nSpec:\n{spec.model_dump_json(indent=2)}"),
-    ]
     while len(calls) < max_tool_calls:
         reply = await bound.ainvoke(messages)
         messages.append(reply)
