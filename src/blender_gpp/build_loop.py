@@ -164,9 +164,8 @@ def build_graph(
 
     async def restore(state: BuildState) -> Update:
         loaded, err = await load_best(_best_iteration(state), "restore")
-        if err is not None:
-            return _failed(err)
-        assert loaded is not None
+        if err is not None or loaded is None:
+            return _failed(err or "restore failed")
         return {"scene_graph": loaded}
 
     async def export(state: BuildState) -> Update:

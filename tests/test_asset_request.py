@@ -380,6 +380,19 @@ def test_cli_prints_best_and_last_score_when_they_differ(tmp_path, monkeypatch, 
     assert cli.main(["a table"]) == 0
     assert "7 (best, iter 1; last 5)" in capsys.readouterr().out
 
+    fake_result = RunResult(
+        run_folder=tmp_path / "run",
+        stop_reason="plateau",
+        asset_path=tmp_path / "run" / "asset.glb",
+        tool_calls=5,
+        tool_errors=0,
+        scores=(6.0, 5.0, 6.0),
+        best_iteration=1,
+        best_score=6.0,
+    )
+    assert cli.main(["a table"]) == 0
+    assert "6 (best, iter 1; last 6)" in capsys.readouterr().out
+
 
 def test_single_iteration_builds_and_exports_the_asset(tmp_path):
     result, _, _, _ = request(tmp_path, [spec_message(TABLE)], BUILD_TABLE)

@@ -47,12 +47,7 @@ async def patch(
     """Patch the existing scene using only the critic's issues and the current scene graph."""
     issues_json = json.dumps([item.model_dump() for item in issues], indent=2)
     scene_json = json.dumps(scene_graph, indent=2)
-    notice = (
-        "Note: your previous fix lowered the critique score, so the scene was reverted "
-        "to the best version. Try a different approach to the issues below.\n\n"
-        if reverted
-        else ""
-    )
+    notice = prompts.BUILDER_REVERT_NOTICE if reverted else ""
     messages: list[BaseMessage] = [
         SystemMessage(prompts.BUILDER_PATCH.format(max_tool_calls=max_tool_calls)),
         HumanMessage(f"{notice}Issues to fix:\n{issues_json}\n\nCurrent scene graph:\n{scene_json}"),

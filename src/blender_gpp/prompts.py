@@ -34,6 +34,11 @@ with a one-line summary and no tool calls.
 
 """ + CONVENTIONS
 
+BUILDER_REVERT_NOTICE = (
+    "Note: your previous fix lowered the critique score, so the scene was reverted "
+    "to the best version. Try a different approach to the issues below.\n\n"
+)
+
 BUILDER_PATCH = """You patch an existing low-poly hard-surface 3D asset in Blender by calling tools.
 
 Fix only the listed issues using the current scene graph. Do not rebuild parts
