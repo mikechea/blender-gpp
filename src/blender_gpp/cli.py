@@ -35,7 +35,12 @@ def main(argv: list[str] | None = None) -> int:
     server = StdioServerParameters(command=sys.executable, args=["-m", "blender_gpp.server"])
     result = asyncio.run(request_asset(args.prompt, settings, models, server))
 
-    final_score = f"{result.scores[-1]:g}" if result.scores else "-"
+    if result.best_score is not None and result.scores and result.best_iteration != len(result.scores):
+        final_score = f"{result.best_score:g} (best, iter {result.best_iteration}; last {result.scores[-1]:g})"
+    elif result.scores:
+        final_score = f"{result.scores[-1]:g}"
+    else:
+        final_score = "-"
     print(f"run folder:  {result.run_folder}")
     print(f"stop reason: {result.stop_reason}")
     print(f"score:       {final_score}")

@@ -24,10 +24,13 @@ class Settings:
     max_tool_calls: int = 60
     max_iterations: int = 6
     threshold: float = 8.0
+    plateau_patience: int = 2
 
     def __post_init__(self) -> None:
         if self.max_iterations < 1:
             raise ValueError(f"max_iterations must be at least 1, got {self.max_iterations}")
+        if self.plateau_patience < 1:
+            raise ValueError(f"plateau_patience must be at least 1, got {self.plateau_patience}")
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,8 @@ class RunResult:
     tool_calls: int
     tool_errors: int
     scores: tuple[float, ...] = ()
+    best_iteration: int | None = None
+    best_score: float | None = None
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +58,8 @@ class RunResult:
             "stop_reason": self.stop_reason,
             "asset_path": str(self.asset_path) if self.asset_path else None,
             "scores": list(self.scores),
+            "best_iteration": self.best_iteration,
+            "best_score": self.best_score,
             "tool_calls": self.tool_calls,
             "tool_errors": self.tool_errors,
             "error": self.error,
@@ -76,9 +83,10 @@ async def request_asset(
                 settings.max_tool_calls,
                 settings.max_iterations,
                 settings.threshold,
+                settings.plateau_patience,
             )
-            # 4 nodes per iteration (builder, capture, critic, router), plus setup/export.
-            state = BuildState(**await graph.ainvoke(state, config={"recursion_limit": settings.max_iterations * 4 + 10}))
+            # Up to 5 nodes per iteration (builder, capture, critic, router, restore), plus setup/export.
+            state = BuildState(**await graph.ainvoke(state, config={"recursion_limit": settings.max_iterations * 5 + 10}))
     except BlenderFailure as exc:
         state["stop_reason"], state["error"] = "failed", str(exc)
     except Exception as exc:
@@ -91,6 +99,8 @@ async def request_asset(
         tool_calls=state["tool_calls"],
         tool_errors=state["tool_errors"],
         scores=tuple(state["scores"]),
+        best_iteration=state.get("best_iteration"),
+        best_score=state.get("best_score"),
         error=state.get("error"),
     )
     folder.write_json(folder.summary, {"prompt": prompt, **result.to_dict()})
