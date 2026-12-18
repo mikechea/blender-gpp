@@ -1,5 +1,6 @@
 import asyncio
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -208,6 +209,178 @@ def test_invalid_critique_fails_the_run_and_keeps_capture_artifacts(tmp_path):
     assert not (it1 / "critique.json").exists()
 
 
+def glb_node_names(path: Path) -> set[str]:
+    data = path.read_bytes()
+    assert data[:4] == b"glTF"
+    chunk_len = struct.unpack_from("<I", data, 12)[0]
+    gltf = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+    return {node["name"] for node in gltf.get("nodes", [])}
+
+
+def test_reverts_on_score_drop_restores_best_scene_and_passes_best_issues(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        # Iteration 2: bad fix adds an unwanted part
+        tool_calls(("add_primitive", {"kind": "cube", "name": "bad_blob", "size": [2, 2, 2]})),
+        AIMessage(content="Added blob."),
+        # Iteration 3: after revert, raises tabletop slightly
+        tool_calls(("transform", {"name": "tabletop", "location": [0, 0, 0.72]})),
+        AIMessage(content="Fixed tabletop."),
+    ]
+    critic_script = [
+        critique_message(7.0, [issue("tabletop", "too low", "raise to 0.72")]),
+        critique_message(4.0, [issue("bad_blob", "giant block", "delete it")]),
+        critique_message(9.0),
+    ]
+
+    result, _, builder, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "converged"
+    assert result.scores == (7.0, 4.0, 9.0)
+    assert result.best_iteration == 3
+    assert result.best_score == 9.0
+    # Builder call index for start of iteration 3: BUILD_TABLE (3) + iter2 (2) = 5
+    iter3_text = " ".join(str(m.content) for m in builder.calls[5]["messages"])
+    assert "reverted" in iter3_text.lower()
+    assert "bad_blob" not in iter3_text
+    assert "too low" in iter3_text and "raise to 0.72" in iter3_text
+    assert "giant block" not in iter3_text
+    assert result.asset_path is not None
+    assert glb_node_names(result.asset_path) == {"leg", "tabletop"}
+
+
+def test_tie_does_not_revert_and_keeps_earlier_best_iteration(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("add_primitive", {"kind": "cube", "name": "extra_tie", "size": [0.2, 0.2, 0.2]})),
+        AIMessage(content="Added extra."),
+        AIMessage(content="Done."),
+    ]
+    critic_script = [
+        critique_message(6.0, [issue("tabletop", "issue 1", "fix 1")]),
+        critique_message(6.0, [issue("extra_tie", "issue 2", "fix 2")]),
+        critique_message(9.0),
+    ]
+
+    result, _, builder, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "converged"
+    assert result.scores == (6.0, 6.0, 9.0)
+    iter3_text = " ".join(str(m.content) for m in builder.calls[5]["messages"])
+    assert "reverted" not in iter3_text.lower()
+    assert "extra_tie" in iter3_text
+    assert result.asset_path is not None
+    assert "extra_tie" in glb_node_names(result.asset_path)
+
+
+def test_stops_on_plateau_and_exports_best_version(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("add_primitive", {"kind": "cube", "name": "bad_1", "size": [1, 1, 1]})),
+        AIMessage(content="Try 1."),
+        tool_calls(("add_primitive", {"kind": "cube", "name": "bad_2", "size": [1, 1, 1]})),
+        AIMessage(content="Try 2."),
+    ]
+    critic_script = [
+        critique_message(6.0, [issue("tabletop", "low", "raise")]),
+        critique_message(5.0, [issue("bad_1", "bad", "remove")]),
+        critique_message(6.0, [issue("bad_2", "still not better", "remove")]),
+    ]
+
+    result, _, _, critic = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "plateau"
+    assert result.scores == (6.0, 5.0, 6.0)
+    assert (result.best_iteration, result.best_score) == (1, 6.0)
+    assert len(critic.calls) == 3
+    summary = json.loads((result.run_folder / "summary.json").read_text())
+    assert (summary["best_iteration"], summary["best_score"]) == (1, 6.0)
+    assert result.asset_path is not None
+    assert glb_node_names(result.asset_path) == {"leg", "tabletop"}
+
+
+def test_plateau_resets_on_new_best_and_reverted_flag_clears(tmp_path):
+    builder_script = [*BUILD_TABLE, *(AIMessage(content="Patch.") for _ in range(3))]
+    critic_script = [
+        critique_message(5.0),
+        critique_message(4.0),  # 1 stale -> revert
+        critique_message(7.0),  # new best -> resets plateau & clears reverted
+        critique_message(8.5),  # converged
+    ]
+
+    result, _, builder, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    assert result.stop_reason == "converged"
+    assert result.scores == (5.0, 4.0, 7.0, 8.5)
+    assert (result.best_iteration, result.best_score) == (4, 8.5)
+    iter4_text = " ".join(str(m.content) for m in builder.calls[len(BUILD_TABLE) + 2]["messages"])
+    assert "reverted" not in iter4_text.lower()
+
+
+def test_exports_best_version_on_iteration_budget_and_post_critique_failure(tmp_path):
+    budget_root = tmp_path / "budget"
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("add_primitive", {"kind": "cube", "name": "worse", "size": [1, 1, 1]})),
+        AIMessage(content="Worse."),
+    ]
+    res_budget, _, _, _ = request(
+        budget_root,
+        [spec_message(TABLE)],
+        builder_script,
+        [critique_message(7.0), critique_message(5.0)],
+        max_iterations=2,
+    )
+    assert res_budget.stop_reason == "iteration_budget"
+    assert (res_budget.best_iteration, res_budget.best_score) == (1, 7.0)
+    assert res_budget.asset_path is not None and glb_node_names(res_budget.asset_path) == {"leg", "tabletop"}
+
+    fail_root = tmp_path / "fail"
+    res_fail, _, _, _ = request(
+        fail_root,
+        [spec_message(TABLE)],
+        builder_script,
+        [critique_message(7.0), AIMessage(content="not a critique")],
+    )
+    assert res_fail.stop_reason == "failed"
+    assert (res_fail.best_iteration, res_fail.best_score) == (1, 7.0)
+    assert res_fail.asset_path is not None and glb_node_names(res_fail.asset_path) == {"leg", "tabletop"}
+
+
+def test_best_version_is_none_on_pre_critique_failure_and_patience_validated(tmp_path):
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], [AIMessage(content="Empty.")])
+    assert result.stop_reason == "failed"
+    assert (result.best_iteration, result.best_score) == (None, None)
+
+    with pytest.raises(ValueError, match="plateau_patience"):
+        request(tmp_path, [spec_message(TABLE)], BUILD_TABLE, plateau_patience=0)
+
+
+def test_cli_prints_best_and_last_score_when_they_differ(tmp_path, monkeypatch, capsys):
+    from blender_gpp import cli
+    from blender_gpp.asset_request import RunResult
+
+    fake_result = RunResult(
+        run_folder=tmp_path / "run",
+        stop_reason="plateau",
+        asset_path=tmp_path / "run" / "asset.glb",
+        tool_calls=5,
+        tool_errors=0,
+        scores=(7.0, 5.0, 5.0),
+        best_iteration=1,
+        best_score=7.0,
+    )
+    monkeypatch.setattr(cli, "load_dotenv", lambda: False)
+    monkeypatch.setattr(cli, "load_role_models", lambda *a: None)
+
+    async def fake_request(*a, **kw):
+        return fake_result
+
+    monkeypatch.setattr(cli, "request_asset", fake_request)
+    assert cli.main(["a table"]) == 0
+    assert "7 (best, iter 1; last 5)" in capsys.readouterr().out
+
+
 def test_single_iteration_builds_and_exports_the_asset(tmp_path):
     result, _, _, _ = request(tmp_path, [spec_message(TABLE)], BUILD_TABLE)
 
@@ -235,6 +408,8 @@ def test_run_folder_records_spec_tool_calls_asset_and_summary(tmp_path):
         "stop_reason": "converged",
         "asset_path": str(folder / "asset.glb"),
         "scores": [8.0],
+        "best_iteration": 1,
+        "best_score": 8.0,
         "tool_calls": 3,
         "tool_errors": 0,
         "error": None,
