@@ -47,7 +47,7 @@ flowchart LR
 | Piece | Status |
 | --- | --- |
 | Blender MCP server with primitive tools and tests | Done |
-| Build loop and `blender-gpp` command ([#1](https://github.com/mikechea/blender-gpp/issues/1)) | In progress |
+| Build loop and `blender-gpp` command ([#1](https://github.com/mikechea/blender-gpp/issues/1)): [#2](https://github.com/mikechea/blender-gpp/issues/2)–[#4](https://github.com/mikechea/blender-gpp/issues/4) merged; spend budget ([#5](https://github.com/mikechea/blender-gpp/issues/5)) in progress | In progress |
 | Asset-request MCP tool, evals, recipe memory | Planned |
 
 See the [plan](docs/plan.md) for the full roadmap.

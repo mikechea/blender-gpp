@@ -1,6 +1,6 @@
 # 06 Models, cost, and latency
 
-**Status:** Planned ([#5](https://github.com/mikechea/blender-gpp/issues/5)).
+**Status:** In progress ([#5](https://github.com/mikechea/blender-gpp/issues/5)). Spend is tracked from token usage and the loop stops at `--max-spend`; the rest of this doc (model choice, caching, latency) is still design.
 
 ## Problem
 

@@ -1,6 +1,6 @@
 # 02 Agent orchestration
 
-**Status:** Planned ([#2](https://github.com/mikechea/blender-gpp/issues/2), [#3](https://github.com/mikechea/blender-gpp/issues/3)). **Related:** ADR 0001.
+**Status:** Implemented ([#2](https://github.com/mikechea/blender-gpp/issues/2), [#3](https://github.com/mikechea/blender-gpp/issues/3)). **Related:** ADR 0001.
 
 ## Problem
 
