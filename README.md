@@ -47,7 +47,7 @@ flowchart LR
 | Piece | Status |
 | --- | --- |
 | Blender MCP server with primitive tools and tests | Done |
-| Build loop and `blender-gpp` command ([#1](https://github.com/mikechea/blender-gpp/issues/1)) | In progress |
+| Build loop and `blender-gpp` command ([#1](https://github.com/mikechea/blender-gpp/issues/1)): [#2](https://github.com/mikechea/blender-gpp/issues/2)–[#4](https://github.com/mikechea/blender-gpp/issues/4) merged; spend budget ([#5](https://github.com/mikechea/blender-gpp/issues/5)) in progress | In progress |
 | Asset-request MCP tool, evals, recipe memory | Planned |
 
 See the [plan](docs/plan.md) for the full roadmap.
@@ -71,9 +71,9 @@ Put `ANTHROPIC_API_KEY=...` in a `.env` file in the repo folder (it is git-ignor
 uv run blender-gpp "a low-poly lighthouse on a rock"
 ```
 
-The planner writes a spec, the builder builds it with the primitive tools, and each iteration saves the scene, renders a 4-view contact sheet, and asks a vision critic to score it and return up to three issues. When the score is below the threshold, the builder patches the scene using only those issues and the current scene graph. The command prints the run folder, stop reason, final score, and asset path. Each run folder, `runs/<timestamp>-<slug>/`, holds `spec.json`, `asset.glb`, `summary.json`, `server.log`, and one `iteration-<n>/` directory per iteration (`scene.blend`, `contact_sheet.png`, `scene.json`, `critique.json`, `tool_calls.json`).
+The planner writes a spec, the builder builds it with the primitive tools, and each iteration saves the scene, renders a 4-view contact sheet, and asks a vision critic to score it and return up to three issues. When the score is below the threshold, the builder patches the scene using only those issues and the current scene graph. The command prints the run folder, stop reason, final score, total spend, and asset path. Each run folder, `runs/<timestamp>-<slug>/`, holds `spec.json`, `asset.glb`, `summary.json`, `server.log`, and one `iteration-<n>/` directory per iteration (`scene.blend`, `contact_sheet.png`, `scene.json`, `critique.json`, `tool_calls.json`).
 
-A run stops with `converged` once the critic score reaches `--threshold` (default `8`), with `plateau` after two consecutive iterations without a new best, with `iteration_budget` at `--max-iterations` (default `6`), or with `failed` if the planner returns an invalid spec twice, the critic returns no valid critique, or the Blender server fails. If a score drops below the best so far, the scene is restored to the best version before the next patch and the builder is told its previous fix was reverted. On every stop reason, the best version is loaded and exported as `asset.glb`.
+A run stops with `converged` once the critic score reaches `--threshold` (default `8`), with `plateau` after two consecutive iterations without a new best, with `iteration_budget` at `--max-iterations` (default `6`), with `spend_budget` once token spend reaches `--max-spend` (default `$0.50`, checked before each iteration from model token usage times the price table), or with `failed` if the planner returns an invalid spec twice, the critic returns no valid critique, or the Blender server fails. If a score drops below the best so far, the scene is restored to the best version before the next patch and the builder is told its previous fix was reverted. On every stop reason, the best version is loaded and exported as `asset.glb`.
 
 Each role's model is a `provider:model` string for LangChain's `init_chat_model`, Claude Sonnet by default: `--planner-model`, `--builder-model`, and `--critic-model` (the critic must accept image input). Other providers need their LangChain package installed (for example `langchain-aws` for `bedrock_converse:...`). Set the standard `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` variables to trace runs to LangSmith; nothing else changes without them.
 
@@ -137,6 +137,7 @@ src/blender_gpp/
   planner.py        Spec as structured output, retried once with the rejection reason
   builder.py        Tool-calling builder bound to the modeling tools, builds or patches
   critic.py         Vision critic returning rubric scores, overall score, and up to 3 issues
+  spend.py          Token-usage spend tracking and configurable model price table
   blender.py        MCP client side: Blender tools adapted to LangChain tools
   cli.py            The blender-gpp command
 tests/              Tool-layer tests, and build-loop tests with scripted fake models

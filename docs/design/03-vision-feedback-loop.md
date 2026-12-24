@@ -1,6 +1,6 @@
 # 03 Vision feedback loop
 
-**Status:** Planned ([#3](https://github.com/mikechea/blender-gpp/issues/3), [#4](https://github.com/mikechea/blender-gpp/issues/4)). **Related:** ADR 0002, ADR 0004.
+**Status:** Implemented ([#3](https://github.com/mikechea/blender-gpp/issues/3), [#4](https://github.com/mikechea/blender-gpp/issues/4)). **Related:** ADR 0002, ADR 0004.
 
 ## Problem
 

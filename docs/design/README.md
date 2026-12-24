@@ -5,11 +5,11 @@ Design docs for the major parts of blender-gpp. Each one states the problem, the
 | Doc | Area | AI concepts | Status |
 | --- | --- | --- | --- |
 | [01 MCP tool layer](01-mcp-tool-layer.md) | How a model drives Blender | Tool design, MCP, tool-call reliability | Implemented |
-| [02 Agent orchestration](02-agent-orchestration.md) | How planner, builder, and critic fit together | Multi-agent systems, ReAct, state graphs | Planned ([#2](https://github.com/mikechea/blender-gpp/issues/2)) |
-| [03 Vision feedback loop](03-vision-feedback-loop.md) | Making the render, critique, fix loop converge | Vision-language models, self-correction, verifiers | Planned ([#3](https://github.com/mikechea/blender-gpp/issues/3), [#4](https://github.com/mikechea/blender-gpp/issues/4)) |
+| [02 Agent orchestration](02-agent-orchestration.md) | How planner, builder, and critic fit together | Multi-agent systems, ReAct, state graphs | Implemented ([#2](https://github.com/mikechea/blender-gpp/issues/2), [#3](https://github.com/mikechea/blender-gpp/issues/3)) |
+| [03 Vision feedback loop](03-vision-feedback-loop.md) | Making the render, critique, fix loop converge | Vision-language models, self-correction, verifiers | Implemented ([#3](https://github.com/mikechea/blender-gpp/issues/3), [#4](https://github.com/mikechea/blender-gpp/issues/4)) |
 | [04 Evals and observability](04-evals-and-observability.md) | Knowing whether a change helped | LLM-as-judge, CLIP, eval design, tracing | Planned |
 | [05 Recipe memory](05-recipe-memory.md) | Learning from past successful runs | RAG, embeddings, few-shot retrieval | Planned |
-| [06 Models, cost, and latency](06-models-cost-latency.md) | Which models, and what an asset costs | Model selection, token economics, budgets | Planned ([#5](https://github.com/mikechea/blender-gpp/issues/5)) |
+| [06 Models, cost, and latency](06-models-cost-latency.md) | Which models, and what an asset costs | Model selection, token economics, budgets | In progress ([#5](https://github.com/mikechea/blender-gpp/issues/5)) |
 | [07 Serving asset requests](07-serving-asset-requests.md) | Exposing the loop to any MCP client | MCP sampling, long-running tools, scaling, sandboxing | Planned |
 
 Start with 03. It is the hardest problem in the project, and the other docs mostly exist to support it.

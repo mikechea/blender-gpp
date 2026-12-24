@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.messages.tool import ToolCall
 from langchain_core.tools import StructuredTool
 
@@ -26,13 +27,14 @@ async def build(
     spec: Spec,
     max_tool_calls: int,
     calls: list[dict[str, Any]],
+    on_response: Callable[[AIMessage], None] | None = None,
 ) -> None:
     """Build the initial asset from the spec, appending each tool call as it finishes."""
     messages: list[BaseMessage] = [
         SystemMessage(prompts.BUILDER.format(max_tool_calls=max_tool_calls)),
         HumanMessage(f"Prompt: {prompt}\n\nSpec:\n{spec.model_dump_json(indent=2)}"),
     ]
-    await _run_loop(model, tools, messages, max_tool_calls, calls)
+    await _run_loop(model, tools, messages, max_tool_calls, calls, on_response)
 
 
 async def patch(
@@ -43,6 +45,7 @@ async def patch(
     max_tool_calls: int,
     calls: list[dict[str, Any]],
     reverted: bool = False,
+    on_response: Callable[[AIMessage], None] | None = None,
 ) -> None:
     """Patch the existing scene using only the critic's issues and the current scene graph."""
     issues_json = json.dumps([item.model_dump() for item in issues], indent=2)
@@ -52,7 +55,7 @@ async def patch(
         SystemMessage(prompts.BUILDER_PATCH.format(max_tool_calls=max_tool_calls)),
         HumanMessage(f"{notice}Issues to fix:\n{issues_json}\n\nCurrent scene graph:\n{scene_json}"),
     ]
-    await _run_loop(model, tools, messages, max_tool_calls, calls)
+    await _run_loop(model, tools, messages, max_tool_calls, calls, on_response)
 
 
 async def _run_loop(
@@ -61,6 +64,7 @@ async def _run_loop(
     messages: list[BaseMessage],
     max_tool_calls: int,
     calls: list[dict[str, Any]],
+    on_response: Callable[[AIMessage], None] | None = None,
 ) -> None:
     """Run the builder until it stops calling tools or reaches max_tool_calls.
 
@@ -71,6 +75,8 @@ async def _run_loop(
     bound = model.bind_tools(tools)
     while len(calls) < max_tool_calls:
         reply = await bound.ainvoke(messages)
+        if on_response is not None and isinstance(reply, AIMessage):
+            on_response(reply)
         messages.append(reply)
         if not reply.tool_calls:
             return

@@ -28,7 +28,7 @@ flowchart LR
 | --- | --- | --- |
 | Project setup: uv, Python 3.13, bpy 5.3, MCP SDK 2.x, pytest | | Done |
 | Blender MCP server with primitive tools and tests | Tool design | Done |
-| Build loop ([#1](https://github.com/mikechea/blender-gpp/issues/1)): one-pass build ([#2](https://github.com/mikechea/blender-gpp/issues/2)), critique and patch ([#3](https://github.com/mikechea/blender-gpp/issues/3)), best version and plateau ([#4](https://github.com/mikechea/blender-gpp/issues/4)), spend budget ([#5](https://github.com/mikechea/blender-gpp/issues/5)) | Orchestration, vision loops | In progress |
+| Build loop ([#1](https://github.com/mikechea/blender-gpp/issues/1)): one-pass build ([#2](https://github.com/mikechea/blender-gpp/issues/2)), critique and patch ([#3](https://github.com/mikechea/blender-gpp/issues/3)), best version and plateau ([#4](https://github.com/mikechea/blender-gpp/issues/4)); spend budget ([#5](https://github.com/mikechea/blender-gpp/issues/5)) in progress | Orchestration, vision loops | In progress |
 | Wrap the loop as an asset-request MCP tool | MCP | Not started |
 | Eval set, judge, and CLIP metrics | Evals | Not started |
 | Recipe memory | Retrieval | Not started |
