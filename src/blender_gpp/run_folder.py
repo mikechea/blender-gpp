@@ -37,6 +37,22 @@ class RunFolder:
         return self.path / "asset.glb"
 
     @property
+    def first_glb(self) -> Path:
+        return self.path / "first.glb"
+
+    @property
+    def final_glb(self) -> Path:
+        return self.path / "final.glb"
+
+    @property
+    def first_views(self) -> Path:
+        return self.path / "first_views.png"
+
+    @property
+    def final_views(self) -> Path:
+        return self.path / "final_views.png"
+
+    @property
     def summary(self) -> Path:
         return self.path / "summary.json"
 
