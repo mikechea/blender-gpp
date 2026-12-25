@@ -18,4 +18,4 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 
 ### AFK implement
 
-When a GitHub issue is labeled `ready-for-agent`, implement that issue with `/implement`, open a pull request, keep CI green, and merge after review. Treat the issue's acceptance criteria as the pre-agreed TDD seams. See `.cursor/skills/implement/SKILL.md`.
+When a GitHub issue is labeled `ready-for-agent`, a webhook automation starts a cloud agent for that issue. Implement it with `/implement`, open a pull request, keep CI green, and merge after review. Treat the issue's acceptance criteria as the pre-agreed TDD seams. See `.cursor/skills/implement/SKILL.md`.
