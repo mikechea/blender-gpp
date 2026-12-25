@@ -46,6 +46,18 @@ _Avoid_: Checklist, criteria
 The saved scene with the highest critique score so far in an asset request.
 _Avoid_: Checkpoint, snapshot
 
+**First Pass**:
+Iteration 1 of an asset request, after the first build, render, and critique.
+_Avoid_: Draft, initial build, first attempt
+
+**Final Asset**:
+The best version exported at the end of an asset request.
+_Avoid_: Last iteration, output, product
+
+**Comparison**:
+The first pass and the final asset shown together, with both contact sheets, both `.glb` files, and both critique scores.
+_Avoid_: Diff, before/after, A/B
+
 **Converged**:
 The state where the critique score reaches the threshold; the loop also stops on a plateau or when the budget runs out.
 _Avoid_: Done, finished
