@@ -1,0 +1,37 @@
+name: Ready for agent
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  kick-automation:
+    if: github.event.label.name == 'ready-for-agent'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start the implement automation
+        env:
+          WEBHOOK_URL: ${{ secrets.GROK_AUTOMATION_WEBHOOK_URL }}
+          WEBHOOK_KEY: ${{ secrets.GROK_AUTOMATION_WEBHOOK_KEY }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ] || [ -z "$WEBHOOK_KEY" ]; then
+            echo "Missing GROK_AUTOMATION_WEBHOOK_URL or GROK_AUTOMATION_WEBHOOK_KEY"
+            exit 1
+          fi
+          payload=$(jq -n \
+            --arg context "GitHub issue #${ISSUE_NUMBER} in ${REPO} was labeled ready-for-agent. Issue URL: ${ISSUE_URL}. Fetch the issue with gh and implement only that issue." \
+            --argjson issue_number "$ISSUE_NUMBER" \
+            --arg issue_url "$ISSUE_URL" \
+            --arg repo "$REPO" \
+            '{context: $context, issue_number: $issue_number, issue_url: $issue_url, repo: $repo}')
+          curl --fail --request POST \
+            --url "$WEBHOOK_URL" \
+            --header "Authorization: Bearer ${WEBHOOK_KEY}" \
+            --header "Content-Type: application/json" \
+            --data "$payload"
