@@ -47,8 +47,11 @@ flowchart LR
 | Piece | Status |
 | --- | --- |
 | Blender MCP server with primitive tools and tests | Done |
-| Build loop and `blender-gpp` command ([#1](https://github.com/mikechea/blender-gpp/issues/1)): [#2](https://github.com/mikechea/blender-gpp/issues/2)–[#4](https://github.com/mikechea/blender-gpp/issues/4) merged; spend budget ([#5](https://github.com/mikechea/blender-gpp/issues/5)) in progress | In progress |
-| Asset-request MCP tool, evals, recipe memory | Planned |
+| Build loop and `blender-gpp` command ([#1](https://github.com/mikechea/blender-gpp/issues/1)): [#2](https://github.com/mikechea/blender-gpp/issues/2)–[#5](https://github.com/mikechea/blender-gpp/issues/5) | Done |
+| First-pass vs final comparison ([#12](https://github.com/mikechea/blender-gpp/issues/12)) | Done |
+| Asset-request MCP tool ([#13](https://github.com/mikechea/blender-gpp/issues/13)): local stdio `generate_asset` | Done |
+| Long-running `generate_asset` ([#14](https://github.com/mikechea/blender-gpp/issues/14)): progress, caps, one request at a time | Planned |
+| Evals, recipe memory | Planned |
 
 See the [plan](docs/plan.md) for the full roadmap.
 
@@ -77,9 +80,32 @@ A run stops with `converged` once the critic score reaches `--threshold` (defaul
 
 Each role's model is a `provider:model` string for LangChain's `init_chat_model`, Claude Sonnet by default: `--planner-model`, `--builder-model`, and `--critic-model` (the critic must accept image input). Other providers need their LangChain package installed (for example `langchain-aws` for `bedrock_converse:...`). Set the standard `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` variables to trace runs to LangSmith; nothing else changes without them.
 
+### Ask for an asset from an MCP client
+
+Most chat users only need the asset-request server. It speaks MCP over stdio, uses the maker's Claude API key from the environment or a `.env` file in the repo folder, and exposes one tool, `generate_asset`. Put `ANTHROPIC_API_KEY=...` in `.env`, then add a config like this, replacing `/path/to/blender-gpp` with the absolute path to your clone:
+
+```json
+{
+  "mcpServers": {
+    "blender-gpp-asset": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/blender-gpp", "run", "blender-gpp-asset-server"]
+    }
+  }
+}
+```
+
+Then ask the client something like "a low-poly lighthouse on a rock". The tool returns the first-pass contact sheet and the final contact sheet, plus JSON with both scores, both `.glb` paths, both image paths, the stop reason, spend, and the run folder. Defaults match the CLI: 6 iterations, $0.50, score threshold 8. Runs write to the same `runs/<timestamp>-<slug>/` layout as the CLI.
+
+To try `generate_asset` in the MCP Inspector, run this from the repo folder and click **Connect**:
+
+```bash
+npx @modelcontextprotocol/inspector uv run blender-gpp-asset-server
+```
+
 ### Use the Blender tools from an MCP client
 
-The server speaks MCP over stdio, so it waits silently for a client rather than doing anything on its own.
+The primitive server is for clients that want fine control. It speaks MCP over stdio, so it waits silently for a client rather than doing anything on its own.
 
 To try the tools interactively in the MCP Inspector, run this from the repo folder and click **Connect** in the browser tab that opens:
 
@@ -100,7 +126,7 @@ To add it to Claude Desktop, Cursor, or another MCP client, use a config like th
 }
 ```
 
-Then ask the client something like "build a low-poly lighthouse on a rock, render it, and export it to ~/lighthouse.glb".
+Then ask the client something like "build a low-poly lighthouse on a rock, render it, and export it to ~/lighthouse.glb". You can add both servers in one client config.
 
 ## Tools
 
@@ -131,7 +157,8 @@ A raw `exec_python` tool exists for comparing tool designs. It is off by default
 ```
 src/blender_gpp/
   scene.py          Blender operations behind the tools (no MCP code)
-  server.py         MCP server: tool definitions and error handling
+  server.py         Primitive MCP server: tool definitions and error handling
+  asset_server.py   Asset-request MCP server: generate_asset over stdio
   asset_request.py  Entry point: prompt, settings, role models, Blender server -> run result
   build_loop.py     LangGraph build loop: planner, builder, capture, critic, router, restore, export
   planner.py        Spec as structured output, retried once with the rejection reason
