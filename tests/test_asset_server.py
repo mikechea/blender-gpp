@@ -59,6 +59,7 @@ def test_generate_asset_returns_first_pass_and_final_comparison(tmp_path):
     folder = Path(payload["run_folder"])
     assert folder.parent == tmp_path
     assert payload["stop_reason"] == "converged"
+    assert payload["spend"] == 0.0
     assert payload["first_score"] == 5.0
     assert payload["final_score"] == 9.0
     assert payload["first_glb"] == str(folder / "first.glb")
