@@ -38,7 +38,7 @@ flowchart LR
 
 - Two MCP layers: a primitive tools server, plus the loop wrapped as one asset-request tool. The CLI comes first (ADR 0001).
 - `bpy` pip module in a Python 3.13 venv (ADR 0003). Workbench previews with flat colors, outlines, and cavity shading.
-- Claude Sonnet for every role, configurable per role. LangSmith tracing.
+- Grok 4.7 for every role, configurable per role. LangSmith tracing.
 - Assets are low-poly hard-surface only (ADR 0002). Meters, Z-up, base at z=0, origin at bottom-center.
 - The spec is a list of named parts, fixed for the whole asset request.
 - The builder patches after the first build. Tool errors return `{error, hint}`.

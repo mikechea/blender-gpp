@@ -24,6 +24,10 @@ class ModelPrice:
 
 
 DEFAULT_PRICES: dict[str, ModelPrice] = {
+    "grok-4.7": ModelPrice(2.0, 6.0),
+    "grok-4.6": ModelPrice(2.0, 6.0),
+    "grok-4.5": ModelPrice(2.0, 6.0),
+    "grok-4.3": ModelPrice(1.25, 2.50),
     "claude-sonnet-5-5": ModelPrice(3.0, 15.0),
     "claude-sonnet-4-5": ModelPrice(3.0, 15.0),
     "claude-sonnet-4-0": ModelPrice(3.0, 15.0),

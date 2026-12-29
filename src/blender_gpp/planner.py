@@ -23,7 +23,6 @@ async def plan(
     on_response: Callable[[AIMessage], None] | None = None,
 ) -> Spec:
     """Ask for a spec, feeding the rejection reason back on each retry."""
-    # Forced tool calling is unsupported on newer Claude models, so ask for native JSON-schema output.
     structured = model.with_structured_output(Spec, include_raw=True, method="json_schema")
     messages: list[BaseMessage] = [SystemMessage(prompts.PLANNER), HumanMessage(prompt)]
     reason = ""
