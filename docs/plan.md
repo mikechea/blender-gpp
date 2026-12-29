@@ -28,8 +28,9 @@ flowchart LR
 | --- | --- | --- |
 | Project setup: uv, Python 3.13, bpy 5.3, MCP SDK 2.x, pytest | | Done |
 | Blender MCP server with primitive tools and tests | Tool design | Done |
-| Build loop ([#1](https://github.com/mikechea/blender-gpp/issues/1)): one-pass build ([#2](https://github.com/mikechea/blender-gpp/issues/2)), critique and patch ([#3](https://github.com/mikechea/blender-gpp/issues/3)), best version and plateau ([#4](https://github.com/mikechea/blender-gpp/issues/4)); spend budget ([#5](https://github.com/mikechea/blender-gpp/issues/5)) in progress | Orchestration, vision loops | In progress |
-| Wrap the loop as an asset-request MCP tool | MCP | Not started |
+| Build loop ([#1](https://github.com/mikechea/blender-gpp/issues/1)): one-pass build ([#2](https://github.com/mikechea/blender-gpp/issues/2)), critique and patch ([#3](https://github.com/mikechea/blender-gpp/issues/3)), best version and plateau ([#4](https://github.com/mikechea/blender-gpp/issues/4)); spend budget ([#5](https://github.com/mikechea/blender-gpp/issues/5)) | Orchestration, vision loops | Done |
+| First-pass vs final comparison ([#12](https://github.com/mikechea/blender-gpp/issues/12)) | Vision loops | Done |
+| Wrap the loop as an asset-request MCP tool ([#13](https://github.com/mikechea/blender-gpp/issues/13)); long-running caps and progress ([#14](https://github.com/mikechea/blender-gpp/issues/14)) | MCP | In progress |
 | Eval set, judge, and CLIP metrics | Evals | Not started |
 | Recipe memory | Retrieval | Not started |
 | `exec_python` granularity experiment | Tool design | Not started |

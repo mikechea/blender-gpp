@@ -1,8 +1,8 @@
 """The asset-request entry point: a prompt in, an asset and a run out.
 
-The CLI, and later the asset-request MCP tool, are thin layers over
-request_asset. Models and the Blender connection are inputs so tests can pass
-scripted fakes and the in-process server.
+The CLI and the asset-request MCP tool are thin layers over request_asset.
+Models and the Blender connection are inputs so tests can pass scripted fakes
+and the in-process server.
 """
 
 from __future__ import annotations
