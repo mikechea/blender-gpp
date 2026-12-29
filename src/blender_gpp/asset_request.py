@@ -58,6 +58,11 @@ class RunResult:
     best_score: float | None = None
     spend: float = 0.0
     error: str | None = None
+    first_glb: Path | None = None
+    final_glb: Path | None = None
+    first_views: Path | None = None
+    final_views: Path | None = None
+    first_score: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -71,6 +76,11 @@ class RunResult:
             "tool_errors": self.tool_errors,
             "spend": self.spend,
             "error": self.error,
+            "first_glb": str(self.first_glb) if self.first_glb else None,
+            "final_glb": str(self.final_glb) if self.final_glb else None,
+            "first_views": str(self.first_views) if self.first_views else None,
+            "final_views": str(self.final_views) if self.final_views else None,
+            "first_score": self.first_score,
         }
 
 
@@ -102,17 +112,23 @@ async def request_asset(
     except Exception as exc:
         unexpected = root_exception(exc)
         state["stop_reason"], state["error"] = "failed", describe(exc)
+    scores = tuple(state["scores"])
     result = RunResult(
         run_folder=folder.path,
         stop_reason=state.get("stop_reason", "failed"),
         asset_path=state.get("asset_path"),
         tool_calls=state["tool_calls"],
         tool_errors=state["tool_errors"],
-        scores=tuple(state["scores"]),
+        scores=scores,
         best_iteration=state.get("best_iteration"),
         best_score=state.get("best_score"),
         spend=state["spend"],
         error=state.get("error"),
+        first_glb=folder.first_glb if folder.first_glb.is_file() else None,
+        final_glb=folder.final_glb if folder.final_glb.is_file() else None,
+        first_views=folder.first_views if folder.first_views.is_file() else None,
+        final_views=folder.final_views if folder.final_views.is_file() else None,
+        first_score=scores[0] if scores else None,
     )
     folder.write_json(folder.summary, {"prompt": prompt, **result.to_dict()})
     if unexpected is not None:

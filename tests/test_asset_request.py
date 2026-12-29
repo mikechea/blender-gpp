@@ -577,6 +577,11 @@ def test_run_folder_records_spec_tool_calls_asset_and_summary(tmp_path):
         "tool_errors": 0,
         "spend": 0.0,
         "error": None,
+        "first_glb": str(folder / "first.glb"),
+        "final_glb": str(folder / "final.glb"),
+        "first_views": str(folder / "first_views.png"),
+        "final_views": str(folder / "final_views.png"),
+        "first_score": 8.0,
     }
     assert (result.tool_calls, result.tool_errors) == (3, 0)
 
@@ -693,3 +698,155 @@ def test_blender_server_that_never_starts_fails_the_run(tmp_path):
     assert result.stop_reason == "failed" and result.error
     assert not planner.calls
     assert json.loads((result.run_folder / "summary.json").read_text())["stop_reason"] == "failed"
+
+
+def png_size(path: Path) -> tuple[int, int]:
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    return struct.unpack_from(">II", data, 16)
+
+
+def glb_node_translation(path: Path, name: str) -> list[float]:
+    data = path.read_bytes()
+    assert data[:4] == b"glTF"
+    chunk_len = struct.unpack_from("<I", data, 12)[0]
+    gltf = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+    node = next(n for n in gltf.get("nodes", []) if n.get("name") == name)
+    return list(node.get("translation", [0.0, 0.0, 0.0]))
+
+
+def test_multi_iteration_run_records_first_pass_and_final_comparison(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("transform", {"name": "tabletop", "location": [0, 0, 0.72]})),
+        AIMessage(content="Raised tabletop."),
+    ]
+    critic_script = [
+        critique_message(5.0, [issue("tabletop", "too low", "move z to 0.72")]),
+        critique_message(9.0),
+    ]
+
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    folder = result.run_folder
+    assert (folder / "first.glb").read_bytes()[:4] == b"glTF"
+    assert (folder / "final.glb").read_bytes()[:4] == b"glTF"
+    assert (folder / "asset.glb").read_bytes() == (folder / "final.glb").read_bytes()
+    assert (folder / "first_views.png").read_bytes() == (folder / "iteration-1" / "contact_sheet.png").read_bytes()
+    assert (folder / "final_views.png").read_bytes() == (folder / "iteration-2" / "contact_sheet.png").read_bytes()
+    assert png_size(folder / "first_views.png") == (1024, 1024)
+    assert png_size(folder / "final_views.png") == (1024, 1024)
+    assert glb_node_names(folder / "first.glb") == {"leg", "tabletop"}
+    assert glb_node_names(folder / "final.glb") == {"leg", "tabletop"}
+    first_tabletop = glb_node_translation(folder / "first.glb", "tabletop")
+    final_tabletop = glb_node_translation(folder / "final.glb", "tabletop")
+    assert first_tabletop != final_tabletop
+    assert result.scores[0] == 5.0
+    assert result.best_score == 9.0
+    assert result.best_iteration == 2
+    assert result.first_glb == folder / "first.glb"
+    assert result.final_glb == folder / "final.glb"
+    assert result.first_views == folder / "first_views.png"
+    assert result.final_views == folder / "final_views.png"
+    assert result.first_score == 5.0
+
+
+def test_iteration_one_stop_still_records_both_sides_of_the_comparison(tmp_path):
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], BUILD_TABLE, [critique_message(8.0)])
+
+    folder = result.run_folder
+    assert result.stop_reason == "converged"
+    assert (folder / "first.glb").is_file()
+    assert (folder / "final.glb").is_file()
+    assert (folder / "first_views.png").read_bytes() == (folder / "final_views.png").read_bytes()
+    assert glb_node_names(folder / "first.glb") == glb_node_names(folder / "final.glb") == {"leg", "tabletop"}
+    assert glb_node_translation(folder / "first.glb", "tabletop") == glb_node_translation(folder / "final.glb", "tabletop")
+    assert (folder / "asset.glb").read_bytes() == (folder / "final.glb").read_bytes()
+    assert result.scores == (8.0,)
+    assert result.best_iteration == 1
+
+
+def test_final_comparison_uses_best_version_when_last_iteration_is_worse(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("add_primitive", {"kind": "cube", "name": "worse", "size": [1, 1, 1]})),
+        AIMessage(content="Worse."),
+    ]
+    critic_script = [critique_message(7.0), critique_message(5.0)]
+
+    result, _, _, _ = request(
+        tmp_path, [spec_message(TABLE)], builder_script, critic_script, max_iterations=2
+    )
+
+    folder = result.run_folder
+    assert result.stop_reason == "iteration_budget"
+    assert result.best_iteration == 1
+    assert glb_node_names(folder / "first.glb") == {"leg", "tabletop"}
+    assert glb_node_names(folder / "final.glb") == {"leg", "tabletop"}
+    assert "worse" not in glb_node_names(folder / "final.glb")
+    assert (folder / "final_views.png").read_bytes() == (folder / "iteration-1" / "contact_sheet.png").read_bytes()
+    assert (folder / "final_views.png").read_bytes() != (folder / "iteration-2" / "contact_sheet.png").read_bytes()
+    assert (folder / "asset.glb").read_bytes() == (folder / "final.glb").read_bytes()
+
+
+def test_failed_run_keeps_first_pass_and_final_artifacts_plus_the_error(tmp_path):
+    builder_script = [
+        *BUILD_TABLE,
+        tool_calls(("add_primitive", {"kind": "cube", "name": "worse", "size": [1, 1, 1]})),
+        AIMessage(content="Worse."),
+    ]
+    critic_script = [critique_message(7.0), AIMessage(content="not a critique")]
+
+    result, _, _, _ = request(tmp_path, [spec_message(TABLE)], builder_script, critic_script)
+
+    folder = result.run_folder
+    assert result.stop_reason == "failed"
+    assert result.error
+    assert result.best_iteration == 1
+    assert (folder / "first.glb").is_file()
+    assert (folder / "final.glb").is_file()
+    assert (folder / "first_views.png").is_file()
+    assert (folder / "final_views.png").is_file()
+    assert (folder / "asset.glb").read_bytes() == (folder / "final.glb").read_bytes()
+    assert glb_node_names(folder / "first.glb") == {"leg", "tabletop"}
+    assert glb_node_names(folder / "final.glb") == {"leg", "tabletop"}
+    assert "worse" not in glb_node_names(folder / "first.glb")
+    summary = json.loads((folder / "summary.json").read_text())
+    assert summary["stop_reason"] == "failed"
+    assert summary["error"] == result.error
+
+
+def test_cli_prints_first_pass_and_final_paths_and_scores(tmp_path, monkeypatch, capsys):
+    from blender_gpp import cli
+    from blender_gpp.asset_request import RunResult
+
+    run = tmp_path / "run"
+    monkeypatch.setattr(cli, "load_dotenv", lambda: False)
+    monkeypatch.setattr(cli, "load_role_models", lambda *a: None)
+
+    async def fake_request(*a, **kw):
+        return RunResult(
+            run_folder=run,
+            stop_reason="converged",
+            asset_path=run / "asset.glb",
+            tool_calls=4,
+            tool_errors=0,
+            scores=(5.0, 9.0),
+            best_iteration=2,
+            best_score=9.0,
+            first_glb=run / "first.glb",
+            final_glb=run / "final.glb",
+            first_views=run / "first_views.png",
+            final_views=run / "final_views.png",
+            first_score=5.0,
+        )
+
+    monkeypatch.setattr(cli, "request_asset", fake_request)
+    assert cli.main(["a table"]) == 0
+    out = capsys.readouterr().out
+    assert str(run / "first.glb") in out
+    assert str(run / "final.glb") in out
+    assert str(run / "first_views.png") in out
+    assert str(run / "final_views.png") in out
+    assert "first pass:" in out and "score 5" in out
+    assert "final asset:" in out and "score 9" in out

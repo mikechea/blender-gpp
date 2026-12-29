@@ -10,6 +10,7 @@ routes to export, or routes through restore on a score drop.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
@@ -212,19 +213,37 @@ def build_graph(
             return _failed(err or "restore failed")
         return {"scene_graph": loaded}
 
+    async def export_glb(path: Path) -> str | None:
+        try:
+            result = await blender.call("export_glb", {"path": str(path)})
+        except BlenderFailure as exc:
+            return str(exc)
+        if is_tool_error(result):
+            return f"export failed: {result['error']} ({result.get('hint', '')})"
+        return None
+
     async def export(state: BuildState) -> Update:
         already_failed = state.get("stop_reason") == "failed"
         best_iteration = state.get("best_iteration")
+        first_pass_error: str | None = None
+        if state["scores"] and folder.scene(1).is_file() and folder.contact_sheet(1).is_file():
+            _, first_pass_error = await load_best(1, "first pass")
+            if first_pass_error is None:
+                first_pass_error = await export_glb(folder.first_glb)
+            if first_pass_error is None:
+                shutil.copyfile(folder.contact_sheet(1), folder.first_views)
         if best_iteration is not None:
             _, err = await load_best(best_iteration, "export")
             if err is not None:
                 return {} if already_failed else _failed(err)
-        try:
-            result = await blender.call("export_glb", {"path": str(folder.asset)})
-        except BlenderFailure as exc:
-            return {} if already_failed else _failed(str(exc))
-        if is_tool_error(result):
-            return {} if already_failed else _failed(f"export failed: {result['error']} ({result.get('hint', '')})")
+        err = await export_glb(folder.final_glb)
+        if err is not None:
+            return {} if already_failed else _failed(err)
+        shutil.copyfile(folder.final_glb, folder.asset)
+        if best_iteration is not None and folder.contact_sheet(best_iteration).is_file():
+            shutil.copyfile(folder.contact_sheet(best_iteration), folder.final_views)
+        if first_pass_error and not already_failed:
+            return {"asset_path": folder.asset} | _failed(first_pass_error)
         return {"asset_path": folder.asset}
 
     def unless_stopped(next_node: str):

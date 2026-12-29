@@ -43,8 +43,13 @@ def main(argv: list[str] | None = None) -> int:
         final_score = f"{result.scores[-1]:g}"
     else:
         final_score = "-"
+    first_score = f"{result.first_score:g}" if result.first_score is not None else "-"
     print(f"run folder:  {result.run_folder}")
     print(f"stop reason: {result.stop_reason}")
+    print(f"first pass:  {result.first_glb or '-'}  score {first_score}")
+    print(f"first views: {result.first_views or '-'}")
+    print(f"final asset: {result.final_glb or '-'}  score {final_score}")
+    print(f"final views: {result.final_views or '-'}")
     print(f"score:       {final_score}")
     print(f"spend:       ${result.spend:.4f}")
     print(f"asset:       {result.asset_path or '-'}")
