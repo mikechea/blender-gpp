@@ -13,7 +13,7 @@ from blender_gpp import scene
 from blender_gpp.asset_request import RoleModels, Settings, request_asset
 from blender_gpp.blender import BlenderServer
 from blender_gpp.server import mcp
-from blender_gpp.spend import ModelPrice
+from blender_gpp.spend import DEFAULT_PRICES, ModelPrice
 
 BUILDER_TOOLS = {"add_primitive", "transform", "duplicate", "delete", "set_material", "add_modifier", "list_scene"}
 
@@ -544,6 +544,19 @@ def test_spend_config_validation_and_provider_prefix_lookup(tmp_path):
     assert result.spend == pytest.approx(0.20)
 
 
+def test_default_prices_cover_grok_with_provider_prefix(tmp_path):
+    result, _, _, _ = request(
+        tmp_path,
+        [with_usage(spec_message(TABLE), 10_000, 0)],
+        [with_usage(BUILD_TABLE[0], 10_000, 0), *BUILD_TABLE[1:]],
+        [with_usage(critique_message(8.0), 10_000, 0)],
+        model_names=("grok-4.7", "xai:grok-4.7", "grok-4.7"),
+        prices=DEFAULT_PRICES,
+    )
+    # Three roles × 10k input tokens at $2 / million = $0.06
+    assert result.spend == pytest.approx(0.06)
+
+
 def test_single_iteration_builds_and_exports_the_asset(tmp_path):
     result, _, _, _ = request(tmp_path, [spec_message(TABLE)], BUILD_TABLE)
 
@@ -814,6 +827,33 @@ def test_failed_run_keeps_first_pass_and_final_artifacts_plus_the_error(tmp_path
     summary = json.loads((folder / "summary.json").read_text())
     assert summary["stop_reason"] == "failed"
     assert summary["error"] == result.error
+
+
+def test_cli_defaults_each_role_to_grok(monkeypatch, tmp_path):
+    from blender_gpp import cli
+    from blender_gpp.asset_request import RunResult
+
+    seen: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(cli, "load_dotenv", lambda: False)
+
+    def fake_load(planner: str, builder: str, critic: str):
+        seen.append((planner, builder, critic))
+        return None
+
+    monkeypatch.setattr(cli, "load_role_models", fake_load)
+
+    async def fake_request(*a, **kw):
+        return RunResult(
+            run_folder=tmp_path / "run",
+            stop_reason="converged",
+            asset_path=tmp_path / "run" / "asset.glb",
+            tool_calls=1,
+            tool_errors=0,
+        )
+
+    monkeypatch.setattr(cli, "request_asset", fake_request)
+    assert cli.main(["a table"]) == 0
+    assert seen == [("xai:grok-4.7", "xai:grok-4.7", "xai:grok-4.7")]
 
 
 def test_cli_prints_first_pass_and_final_paths_and_scores(tmp_path, monkeypatch, capsys):

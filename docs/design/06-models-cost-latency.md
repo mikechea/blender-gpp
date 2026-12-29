@@ -15,9 +15,9 @@ Each asset request makes many model calls: one planner call, several builder tur
 
 | Role | What it needs | Starting choice | Alternatives worth testing |
 | --- | --- | --- | --- |
-| Planner | World knowledge, decomposition, structured output | Claude Sonnet | A larger model, since it's only one call per request |
-| Builder | Reliable tool calling, spatial arithmetic, many turns | Claude Sonnet | A smaller, faster model if the tool error rate stays low |
-| Critic | Vision, careful judgment, structured output | Claude Sonnet | A stronger vision model; a different provider to compare |
+| Planner | World knowledge, decomposition, structured output | Grok 4.7 | A larger model, since it's only one call per request |
+| Builder | Reliable tool calling, spatial arithmetic, many turns | Grok 4.7 | A smaller, faster model if the tool error rate stays low |
+| Critic | Vision, careful judgment, structured output | Grok 4.7 | A stronger vision model; a different provider to compare |
 
 **Why one provider to start:** one API key, one set of quirks, and simpler debugging. Each role's model is a setting, so testing a mix later is a config change measured with evals, not a rewrite.
 
@@ -31,7 +31,7 @@ Rough shape of one iteration (an order-of-magnitude estimate, not a measurement)
 | --- | --- | --- |
 | Tool definitions plus system prompt (builder) | About 2-3k tokens, on every builder turn | Repeated prefix, so a good fit for prompt caching |
 | Builder turns | Several turns per iteration; inputs grow with each tool result | The largest cost driver on the first iteration |
-| Contact sheet | About 1.4k tokens per 1024 px image (Anthropic counts roughly width × height / 750) | One per critique |
+| Contact sheet | Image tokens for one 1024 px sheet; the exact count depends on the provider | One per critique |
 | Scene graph plus spec (critic) | About 1-2k tokens | Grows with part count |
 | Critic output | A few hundred tokens | Structured, capped at 3 issues |
 

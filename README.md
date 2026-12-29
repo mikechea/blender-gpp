@@ -68,7 +68,7 @@ uv run pytest
 
 ### Turn a prompt into an asset
 
-Put `ANTHROPIC_API_KEY=...` in a `.env` file in the repo folder (it is git-ignored), then:
+Put `XAI_API_KEY=...` (or `GROK_API_KEY=...`) in a `.env` file in the repo folder (it is git-ignored), then:
 
 ```bash
 uv run blender-gpp "a low-poly lighthouse on a rock"
@@ -78,7 +78,7 @@ The planner writes a spec, the builder builds it with the primitive tools, and e
 
 A run stops with `converged` once the critic score reaches `--threshold` (default `8`), with `plateau` after two consecutive iterations without a new best, with `iteration_budget` at `--max-iterations` (default `6`), with `spend_budget` once token spend reaches `--max-spend` (default `$0.50`, checked before each iteration from model token usage times the price table), or with `failed` if the planner returns an invalid spec twice, the critic returns no valid critique, or the Blender server fails. If a score drops below the best so far, the scene is restored to the best version before the next patch and the builder is told its previous fix was reverted. On every stop reason, the best version is loaded and exported as `asset.glb`.
 
-Each role's model is a `provider:model` string for LangChain's `init_chat_model`, Claude Sonnet by default: `--planner-model`, `--builder-model`, and `--critic-model` (the critic must accept image input). Other providers need their LangChain package installed (for example `langchain-aws` for `bedrock_converse:...`). Set the standard `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` variables to trace runs to LangSmith; nothing else changes without them.
+Each role's model is a `provider:model` string for LangChain's `init_chat_model`, Grok 4.7 by default: `--planner-model`, `--builder-model`, and `--critic-model` (the critic must accept image input). Other providers need their LangChain package installed (for example `langchain-anthropic` for `anthropic:...` or `langchain-aws` for `bedrock_converse:...`). Set the standard `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` variables to trace runs to LangSmith; nothing else changes without them.
 
 ### Ask for an asset from an MCP client
 
